@@ -79,6 +79,7 @@ fn main() {
     }
     if let Ok(executable) = std::env::current_exe() {
         ltf_mediabox::update::clean_up(&executable);
+        ltf_mediabox::update::fix_name(&executable);
     }
     if !take_over_old_data() {
         return;

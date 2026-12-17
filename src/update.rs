@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 const LATEST: &str = "https://api.github.com/repos/LatinoF/LTF-MediaBox/releases/latest";
 /// Name of the executable in each release.
-pub const ASSET: &str = "ltf-mediabox.exe";
+pub const ASSET: &str = "LTF-MediaBox.exe";
 /// The executable that was replaced, removed at the next start.
-const REPLACED: &str = "ltf-mediabox.old.exe";
+const REPLACED: &str = "LTF-MediaBox.old.exe";
 
 /// A newer version on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub fn newer_release(answer: &Value, current: &str) -> Option<Release> {
     }
     let link = |name: &str| {
         answer["assets"].as_array()?.iter().find_map(|asset| {
-            if asset["name"].as_str()? == name {
+            if asset["name"].as_str()?.eq_ignore_ascii_case(name) {
                 asset["browser_download_url"].as_str().map(str::to_owned)
             } else {
                 None
@@ -141,6 +141,18 @@ pub fn install(downloaded: &Path, executable: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Give the executable its current name when only the case differs, as
+/// after an update from a version that was called ltf-mediabox.exe. A running
+/// program can be renamed, and paths that use the old case still find it.
+pub fn fix_name(executable: &Path) {
+    let Some(name) = executable.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    if name != ASSET && name.eq_ignore_ascii_case(ASSET) {
+        let _ = std::fs::rename(executable, executable.with_file_name(ASSET));
+    }
+}
+
 /// Remove what an update left behind, once the new version runs.
 pub fn clean_up(executable: &Path) {
     if let Some(folder) = executable.parent() {
@@ -159,8 +171,8 @@ mod tests {
             "draft": false,
             "prerelease": false,
             "assets": [
-                {"name": "ltf-mediabox.exe", "browser_download_url": "https://x/exe"},
-                {"name": "ltf-mediabox.exe.sha256", "browser_download_url": "https://x/sum"}
+                {"name": "LTF-MediaBox.exe", "browser_download_url": "https://x/exe"},
+                {"name": "LTF-MediaBox.exe.sha256", "browser_download_url": "https://x/sum"}
             ]
         })
     }
@@ -190,7 +202,7 @@ mod tests {
             hash,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        let line = format!("{} *ltf-mediabox.exe", hash.to_uppercase());
+        let line = format!("{} *LTF-MediaBox.exe", hash.to_uppercase());
         assert_eq!(expected_hash(&line), Some(hash.clone()));
         assert_eq!(expected_hash(&hash), Some(hash));
         assert_eq!(expected_hash("xyz"), None);
@@ -199,7 +211,7 @@ mod tests {
     #[test]
     fn install_swaps_the_files_and_clean_up_removes_the_old_one() {
         let folder = tempfile::tempdir().unwrap();
-        let executable = folder.path().join("ltf-mediabox.exe");
+        let executable = folder.path().join("LTF-MediaBox.exe");
         let downloaded = executable.with_extension("exe.download");
         std::fs::write(&executable, b"old").unwrap();
         std::fs::write(&downloaded, b"new").unwrap();
@@ -209,6 +221,15 @@ mod tests {
         assert!(!downloaded.exists());
         clean_up(&executable);
         assert!(!folder.path().join(REPLACED).exists());
+        // The case of the name follows the current one.
+        let old = folder.path().join("ltf-mediabox.exe");
+        std::fs::rename(&executable, &old).unwrap();
+        fix_name(&old);
+        let names = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["LTF-MediaBox.exe"]);
         assert_eq!(std::fs::read(&executable).unwrap(), b"new");
     }
 }

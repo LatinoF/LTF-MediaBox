@@ -1,7 +1,11 @@
 [package]
 name = "ltf-mediabox"
-version = "1.29.0"
+version = "1.29.1"
 edition = "2024"
+
+[[bin]]
+name = "LTF-MediaBox"
+path = "src/main.rs"
 
 [dependencies]
 windows-reactor = "0.100"

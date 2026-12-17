@@ -10,7 +10,7 @@ Install Rust's `x86_64-pc-windows-msvc` target, Visual C++ Build Tools, the Wind
 cargo build --release --target x86_64-pc-windows-msvc
 ```
 
-The executable is `target/x86_64-pc-windows-msvc/release/ltf-mediabox.exe`.
+The executable is `target/x86_64-pc-windows-msvc/release/LTF-MediaBox.exe`.
 
 ## Initial setup
 

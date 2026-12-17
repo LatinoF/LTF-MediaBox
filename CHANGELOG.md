@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.29.1 - 2026-12-17
+- **Type:** patch
+- **Description:** The executable is now called LTF-MediaBox.exe, also in GitHub releases.
+- **Notes:** A copy installed as ltf-mediabox.exe takes the new name by itself at the next start.
+
 ## v1.29.0 - 2026-12-17
 - **Type:** minor
 - **Description:** Updates from GitHub releases: Settings, General can check for a new version at start, install it automatically, or check and install on request.
