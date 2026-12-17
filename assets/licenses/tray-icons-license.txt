@@ -1,0 +1,8 @@
+Icons for the notification area, cut to their visible part:
+
+- Font Awesome Free 7, CC BY 4.0, https://fontawesome.com
+- Bootstrap Icons (box-fill), MIT, Copyright The Bootstrap Authors
+- Coolicons (box-duotone-round), CC BY 4.0, https://coolicons.cool
+- Solar (download-bold-duotone), CC BY 4.0, 480 Design
+- Material Symbols (download-rounded), Apache 2.0, Google
+- Phosphor (package-fill), MIT, Copyright Phosphor Icons

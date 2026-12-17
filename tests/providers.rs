@@ -1,0 +1,574 @@
+use ltf_mediabox::torrents::parse_yts;
+use serde_json::json;
+
+#[test]
+fn yts_maps_multiple_torrents_with_quality_and_size() {
+    let value = json!({"data":{"movies":[{"title_long":"Example (2024)","torrents":[{"hash":"abcdef0123456789abcdef0123456789abcdef01","quality":"1080p","type":"web","size_bytes":1200},{"hash":"0123456789abcdef0123456789abcdef01234567","quality":"720p","type":"bluray","size_bytes":900}]}]}});
+    let results = parse_yts(&value).unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].name, "Example (2024) [1080p web]");
+    assert_eq!(results[0].size, 1200);
+    assert_eq!(results[0].source, "YTS");
+}
+
+#[test]
+fn yts_preserves_detail_page_url() {
+    let value = json!({"data":{"movies":[{"title":"Example","url":"https://example.com/movie","torrents":[{"hash":"abcdef0123456789abcdef0123456789abcdef01"}]}]}});
+    let results = parse_yts(&value).unwrap();
+    assert_eq!(
+        results[0].detail_url.as_deref(),
+        Some("https://example.com/movie")
+    );
+}
+
+#[test]
+fn yts_invalid_response_is_an_error() {
+    assert!(parse_yts(&json!({"error":"offline"})).is_err());
+}
+
+#[test]
+fn base32_magnet_is_accepted_as_in_reference() {
+    assert!(ltf_mediabox::torrents::valid_magnet(
+        "magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+    ));
+    assert!(!ltf_mediabox::torrents::valid_magnet(
+        "magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234568"
+    ));
+}
+
+#[test]
+fn magnet_hash_normalization_handles_base32_hex_and_multiple_xt_values() {
+    use ltf_mediabox::torrents::magnet_info_hash;
+    let expected = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(
+        magnet_info_hash(
+            "magnet:?xt=urn:sha1:ignored&xt=URN:BTIH:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH"
+        )
+        .as_deref(),
+        Some(expected)
+    );
+    assert_eq!(
+        magnet_info_hash("magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567").as_deref(),
+        Some(expected)
+    );
+    assert!(magnet_info_hash("magnet:?xt=urn:btih:invalid").is_none());
+}
+
+#[test]
+fn equivalent_torrents_keep_every_provider_and_known_size() {
+    use ltf_mediabox::torrents::{SourceOutcome, Torrent, merge_outcomes};
+    let item = |source: &str, magnet: &str, size| Torrent {
+        name: "Example".into(),
+        magnet: magnet.into(),
+        size,
+        source: source.into(),
+        estimate: None,
+        links: vec![],
+        alternate_sources: vec![],
+        detail_url: None,
+    };
+    let merged = merge_outcomes(vec![
+        SourceOutcome {
+            id: "nyaa".into(),
+            result: Ok(vec![item(
+                "Nyaa",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                0,
+            )]),
+        },
+        SourceOutcome {
+            id: "anime".into(),
+            result: Ok(vec![item(
+                "AnimeTosho",
+                "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH",
+                42,
+            )]),
+        },
+    ]);
+    assert_eq!(merged.results.len(), 1);
+    assert_eq!(merged.results[0].source, "Nyaa");
+    assert_eq!(merged.results[0].alternate_sources, vec!["AnimeTosho"]);
+    assert_eq!(merged.results[0].size, 42);
+}
+
+#[test]
+fn subsplease_prefers_1080p() {
+    let data = json!({"show":{"show":"Example","episode":"01","downloads":[{"res":"720","magnet":"magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01"},{"res":"1080","magnet":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"}]}});
+    let results = ltf_mediabox::torrents::parse_subsplease(&data).unwrap();
+    assert_eq!(results[0].name, "Example - 01 [1080]p");
+    assert!(results[0].magnet.contains("0123456789abcdef"));
+}
+
+#[test]
+fn nyaa_rss_maps_hash_and_binary_size() {
+    let rss = r#"<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel><item><title>Example</title><nyaa:infoHash>abcdef0123456789abcdef0123456789abcdef01</nyaa:infoHash><nyaa:size>1.5 GiB</nyaa:size></item></channel></rss>"#;
+    let results = ltf_mediabox::torrents::parse_nyaa(rss).unwrap();
+    assert_eq!(results[0].source, "Nyaa");
+    assert_eq!(results[0].size, 1610612736);
+}
+
+#[test]
+fn fitgirl_feed_extracts_magnet_from_encoded_content() {
+    let rss = r#"<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Example</title><content:encoded><![CDATA[<a href="magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01">Magnet</a>]]></content:encoded></item></channel></rss>"#;
+    let results = ltf_mediabox::torrents::parse_fitgirl(rss).unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].name, "Example");
+    assert_eq!(results[0].source, "FitGirl");
+}
+
+#[test]
+fn torrent_size_sort_can_reverse_without_changing_results() {
+    use ltf_mediabox::torrents::{Torrent, sort_by_size};
+    let mut items = vec![
+        Torrent {
+            name: "large".into(),
+            magnet: String::new(),
+            size: 9,
+            source: "A".into(),
+            estimate: None,
+            links: vec![],
+            alternate_sources: vec![],
+            detail_url: None,
+        },
+        Torrent {
+            name: "small".into(),
+            magnet: String::new(),
+            size: 2,
+            source: "B".into(),
+            estimate: None,
+            links: vec![],
+            alternate_sources: vec![],
+            detail_url: None,
+        },
+    ];
+    sort_by_size(&mut items, false);
+    assert_eq!(items[0].name, "small");
+    sort_by_size(&mut items, true);
+    assert_eq!(items[0].name, "large");
+}
+
+#[test]
+fn eztv_latest_feed_maps_torrent_fields() {
+    let data = json!({"torrents":[{"hash":"abcdef0123456789abcdef0123456789abcdef01","title":"Example S01E01","size_bytes":1200}]});
+    let results = ltf_mediabox::torrents::parse_eztv(&data).unwrap();
+    assert_eq!(results[0].source, "EZTV");
+    assert_eq!(results[0].size, 1200);
+}
+
+#[test]
+fn search_with_every_provider_disabled_returns_without_network() {
+    let mut settings = ltf_mediabox::settings::AppSettings::default();
+    for provider in settings.providers.values_mut() {
+        provider.enabled = false;
+    }
+    assert!(
+        ltf_mediabox::torrents::search_configured("Example", &settings)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn result_size_format_matches_binary_units() {
+    assert_eq!(ltf_mediabox::torrents::format_size(0), "—");
+    assert_eq!(ltf_mediabox::torrents::format_size(1_073_741_824), "1.00 GB");
+}
+
+#[test]
+fn provider_failures_do_not_hide_successful_results() {
+    use ltf_mediabox::torrents::{SourceOutcome, Torrent, merge_outcomes};
+    let outcomes = vec![
+        SourceOutcome {
+            id: "nyaa".into(),
+            result: Ok(vec![Torrent {
+                name: "Show".into(),
+                magnet: "magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01".into(),
+                size: 10,
+                source: "Nyaa".into(),
+                estimate: None,
+                links: vec![],
+                alternate_sources: vec![],
+                detail_url: None,
+            }]),
+        },
+        SourceOutcome {
+            id: "yts".into(),
+            result: Err("offline".into()),
+        },
+    ];
+    let batch = merge_outcomes(outcomes);
+    assert_eq!(batch.results.len(), 1);
+    assert_eq!(batch.health["yts"].as_deref(), Some("offline"));
+    assert_eq!(batch.health["nyaa"], None);
+}
+
+#[test]
+fn provider_results_are_reported_before_slow_sources_finish() {
+    use ltf_mediabox::{settings::AppSettings, torrents::search_with_progress};
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::mpsc,
+        time::Duration,
+    };
+
+    let fast = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+    let fast_address = fast.local_addr().unwrap();
+    let slow_address = slow.local_addr().unwrap();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let fast_worker = std::thread::spawn(move || {
+        let (mut stream, _) = fast.accept().unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request);
+        let body = r#"[{"title":"Fast","magnet_uri":"magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01","total_size":100}]"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+    });
+    let slow_worker = std::thread::spawn(move || {
+        let (mut stream, _) = slow.accept().unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request);
+        let released_early = release_rx.recv_timeout(Duration::from_secs(5)).is_ok();
+        let body = r#"{"data":{"movies":[{"title":"Slow","torrents":[{"hash":"0123456789abcdef0123456789abcdef01234567"}]}]}}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+        released_early
+    });
+    let mut settings = AppSettings::default();
+    for provider in settings.providers.values_mut() {
+        provider.enabled = false;
+    }
+    let anime = settings.providers.get_mut("animetosho").unwrap();
+    anime.enabled = true;
+    anime.base_url = Some(format!("http://{fast_address}"));
+    let yts = settings.providers.get_mut("yts").unwrap();
+    yts.enabled = true;
+    yts.base_url = Some(format!("http://{slow_address}"));
+    let mut saw_partial = false;
+    let batch = search_with_progress("Example", &settings, |batch| {
+        if batch.health.contains_key("animetosho") && !batch.health.contains_key("yts") {
+            saw_partial = batch.results.iter().any(|item| item.name == "Fast");
+            let _ = release_tx.send(());
+        }
+    })
+    .unwrap();
+    fast_worker.join().unwrap();
+    assert!(
+        slow_worker.join().unwrap(),
+        "slow source completed before partial results were published"
+    );
+    assert!(saw_partial);
+    assert_eq!(batch.results.len(), 2);
+}
+
+#[test]
+fn results_sort_by_name_and_source_in_both_directions() {
+    use ltf_mediabox::torrents::{SortColumn, parse_apibay, sort_by};
+    let data = json!([
+        {"id":"1","name":"beta","info_hash":"abcdef0123456789abcdef0123456789abcdef01","size":"5"},
+        {"id":"2","name":"Alpha","info_hash":"0123456789abcdef0123456789abcdef01234567","size":"9"},
+        {"id":"0","name":"No results returned","info_hash":"0000000000000000000000000000000000000000","size":"0"}
+    ]);
+    let mut items = parse_apibay(&data).unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].source, "TPB");
+    sort_by(&mut items, SortColumn::Name, false);
+    assert_eq!(items[0].name, "Alpha");
+    sort_by(&mut items, SortColumn::Name, true);
+    assert_eq!(items[0].name, "beta");
+    items[1].source = "EZTV".into();
+    sort_by(&mut items, SortColumn::Source, false);
+    assert_eq!(items[0].source, "EZTV");
+}
+
+#[test]
+fn built_magnets_carry_an_encoded_name() {
+    use ltf_mediabox::torrents::{build_magnet, valid_magnet};
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    let magnet = build_magnet(hash, "Show & Tell é");
+    assert_eq!(
+        magnet,
+        format!("magnet:?xt=urn:btih:{hash}&dn=Show%20%26%20Tell%20%C3%A9")
+    );
+    assert!(valid_magnet(&magnet));
+}
+
+#[test]
+fn subsplease_without_matches_is_empty_instead_of_unavailable() {
+    let results = ltf_mediabox::torrents::parse_subsplease(&json!([])).unwrap();
+    assert!(results.is_empty());
+    assert!(ltf_mediabox::torrents::parse_subsplease(&json!("blocked")).is_err());
+}
+
+#[test]
+fn release_names_are_tagged_by_whole_words() {
+    use ltf_mediabox::torrents::{Tag, Tags};
+    let has = |name: &str, tag| Tags::of(name).contains(tag);
+    let name = "Tulsa.King.S04E03.ITA.ENG.2160p.ATV.WEB-DL.DDP5.1.H.265-MeM.GP.mkv";
+    assert!(has(name, Tag::Ita) && has(name, Tag::Eng));
+    assert!(!has(name, Tag::Dub) && !has(name, Tag::Dual));
+    let anime = "[Group] Show - 01 (1080p) [Dual-Audio] [Multi-Subs] English Dub";
+    assert!(has(anime, Tag::Dual) && has(anime, Tag::Dub) && has(anime, Tag::Eng));
+    assert!(!has("Digital Capital", Tag::Ita));
+}
+
+#[test]
+fn torrent_filter_needs_every_word_and_tag() {
+    use ltf_mediabox::torrents::{Tag, TorrentFilter};
+    let mut filter = TorrentFilter::default();
+    assert!(!filter.is_active() && filter.matches("Anything"));
+    filter.tags.toggle(Tag::Ita);
+    filter.tags.toggle(Tag::Eng);
+    assert!(filter.matches("Show.S01.ITA.ENG.1080p"));
+    assert!(!filter.matches("Show.S01.ITA.1080p"));
+    filter.text = "s02 show".into();
+    assert!(!filter.matches("Show.S01.ITA.ENG.1080p"));
+    assert!(filter.matches("Show.S02.ITA.ENG.1080p"));
+}
+
+#[test]
+fn sources_and_results_follow_the_kind_of_title() {
+    use ltf_mediabox::torrents::{is_relevant, keep_category, source_suits};
+    let sources = |kind: &str| {
+        ltf_mediabox::settings::PROVIDERS
+            .iter()
+            .map(|(id, _, _)| *id)
+            .filter(|id| source_suits(id, kind))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sources("Game"), ["fitgirl", "nyaa", "tpb"]);
+    assert!(!sources("Anime").contains(&"fitgirl"));
+    assert_eq!(sources("").len(), 16);
+    assert!(is_relevant("Counter-Strike 2 v1.40", "Counter-Strike 2"));
+    assert!(!is_relevant("Ninjala S01E138-S01E198", "Counter-Strike 2"));
+    assert!(!is_relevant(
+        "[KaiDubs] Dragon Ball Super 2",
+        "Counter-Strike 2"
+    ));
+    let list = serde_json::json!([{"category": "401"}, {"category": "205"}, {}]);
+    for (kind, count) in [("Game", 2), ("Movie", 2), ("", 3)] {
+        let mut value = list.clone();
+        keep_category(&mut value, kind);
+        assert_eq!(value.as_array().unwrap().len(), count, "{kind}");
+    }
+}
+
+#[test]
+fn general_sites_are_read() {
+    use ltf_mediabox::sources::*;
+    let hash = "7cfa6110939559a9bdc93b5f095b43e2f136fc1d";
+    let upper = hash.to_ascii_uppercase();
+    let knaben = serde_json::json!({"hits": [
+        {"title": "Dune 2021", "hash": hash, "bytes": 2_000, "details": "https://knaben.org/x"},
+        {"title": "No hash"}
+    ]});
+    let proxied = serde_json::json!({"hits": [
+        {"title": "Dune", "hash": hash, "details": "https://knaben.xyz/thepiratebay/description.php?id=5"}
+    ]});
+    assert_eq!(
+        parse_knaben(&proxied).unwrap()[0].detail_url.as_deref(),
+        Some("https://thepiratebay.org/description.php?id=5")
+    );
+    let found = parse_knaben(&knaben).unwrap();
+    assert_eq!(
+        (found.len(), found[0].size, found[0].source.as_str()),
+        (1, 2_000, "Knaben")
+    );
+    let csv =
+        serde_json::json!({"torrents": [{"infohash": hash, "name": "Dune", "size_bytes": 5}]});
+    assert_eq!(parse_torrents_csv(&csv).unwrap()[0].name, "Dune");
+    let galaxy = format!(
+        r#"<div class="tgxtablerow txlight"><a title="x" href="/post-detail/92cf2d/dune/"><span><b>Dune.2021 &amp; More</b></span></a>
+        <a href="magnet:?xt=urn:btih:{upper}&amp;dn=x">m</a>
+        <span class="badge badge-secondary txlight" style="border-radius:4px;">1.4 GB</span></div>"#
+    );
+    let found = parse_torrentgalaxy(&galaxy, "https://tgx.example");
+    assert_eq!(found[0].name, "Dune.2021 & More");
+    assert_eq!(found[0].size, (1.4 * 1073741824.0) as u64);
+    assert_eq!(
+        found[0].detail_url.as_deref(),
+        Some("https://tgx.example/post-detail/92cf2d/dune/")
+    );
+    assert!(found[0].magnet.contains(hash));
+    let bitsearch = format!(
+        r#"<div class="torrent-result-card"><h3><a href="/torrent/658f" data-listed-torrent="658f" class="x"> Dune - Dune </a></h3>
+        <span><i class="fas fa-download"></i> <span>138.02 MB</span></span>
+        <span><i class="fas fa-download"></i> <span class="font-medium">5</span></span>
+        <a href="magnet:?xt&#x3D;urn:btih:{upper}&amp;dn&#x3D;x">m</a></div>"#
+    );
+    let found = parse_bitsearch(&bitsearch, "https://bs.example");
+    assert_eq!(
+        (found[0].name.as_str(), found[0].size),
+        ("Dune - Dune", (138.02 * 1048576.0) as u64)
+    );
+    let btdigg = format!(
+        r#"<div class="one_result"><div class="torrent_name" style="x"><a style="y" href="https://btdig.com/{hash}/dune">Frank <b>Dune</b></a></div>
+        <span class="torrent_size" style="z">4.25 GB</span>
+        <a href="magnet:?xt=urn:btih:{hash}&amp;dn=Frank">m</a></div>"#
+    );
+    let found = parse_btdigg(&btdigg);
+    assert_eq!(
+        (found[0].name.as_str(), found[0].size),
+        ("Frank Dune", (4.25 * 1073741824.0) as u64)
+    );
+    let downloads = format!(
+        "<rss><item><title>Dune (2021)</title><link>/torrent/1/Dune</link><size>2947989023</size><info_hash>{hash}</info_hash></item></rss>"
+    );
+    let found = parse_torrentdownloads(&downloads, "https://td.example");
+    assert_eq!(
+        found[0].detail_url.as_deref(),
+        Some("https://td.example/torrent/1/Dune")
+    );
+    assert_eq!(found[0].size, 2_947_989_023);
+    let lime = format!(
+        r#"<rss><item><title>Dune (2021)</title><link>https://lime.example/Dune torrent-1.html</link><size>10</size><enclosure url="https://itorrents.net/torrent/{upper}.torrent?title=Dune" /></item></rss>"#
+    );
+    let found = parse_limetorrents(&lime);
+    assert_eq!(
+        found[0].detail_url.as_deref(),
+        Some("https://lime.example/Dune%20torrent-1.html")
+    );
+    assert!(found[0].magnet.contains(hash));
+    assert_eq!(parse_size("1,5 GB"), (1.5 * 1073741824.0) as u64);
+}
+
+fn series_target() -> ltf_mediabox::stremio::Target {
+    ltf_mediabox::stremio::Target::Series {
+        imdb: "tt0903747".into(),
+        seasons: vec![(1, 7), (2, 13), (3, 13), (4, 13), (5, 16)],
+    }
+}
+
+#[test]
+fn addon_packs_get_real_or_estimated_sizes() {
+    use ltf_mediabox::stremio::{Target, episodes_in, parse_streams};
+    let series = Target::Series {
+        imdb: "tt0903747".into(),
+        seasons: vec![(1, 7), (2, 13), (3, 13), (4, 13), (5, 16)],
+    };
+    let hash = "1b42b99b9fbc0e0416a379787f250eb73b7434e3";
+    let torrentio = serde_json::json!({"streams": [
+        {"infoHash": hash, "title": "Breaking.Bad.S02.1080p\nBreaking.Bad.S02E01.mkv\n👤 5 💾 1.50 GB ⚙️ TPB"},
+        {"infoHash": "2b42b99b9fbc0e0416a379787f250eb73b7434e3", "title": "Breaking.Bad.S02E01.1080p\n👤 5 💾 1.50 GB ⚙️ TPB\n🇬🇧"}
+    ]});
+    let russian = serde_json::json!({"streams": [
+        {"infoHash": hash, "title": "Властелины воздуха / Masters of the Air [01x01-05 из 09]\nx.mkv\n👤 5 💾 1.50 GB ⚙️ TPB"},
+        {"infoHash": hash, "title": "Breaking.Bad.S02.1080p\nx.mkv\n👤 5 💾 1.50 GB ⚙️ Rutracker"}
+    ]});
+    assert!(parse_streams(&russian, "Torrentio", &series, Some(2)).is_empty());
+    let found = parse_streams(&torrentio, "Torrentio", &series, Some(2));
+    // The single episode is left to the other sources.
+    assert_eq!(found.len(), 1);
+    let gb = 1073741824u64;
+    assert_eq!(found[0].estimate, Some(((1.5 * gb as f64) as u64, 13)));
+    assert_eq!(found[0].size, (1.5 * gb as f64) as u64 * 13);
+    let icv = serde_json::json!({"streams": [
+        {"infoHash": hash, "title": "🗳️ Breaking Bad - Stagione 2\n📂 x.mkv\n💾 29.32 GB / 2.21 GB", "size": 2_000, "folderSize": 30_000},
+        {"infoHash": "3b42b99b9fbc0e0416a379787f250eb73b7434e3", "title": "🎬 Breaking Bad S02E01\n💾 2 GB", "size": 2_000, "folderSize": 2_100}
+    ]});
+    let found = parse_streams(&icv, "Il Corsaro Viola", &series, Some(2));
+    assert_eq!(
+        (found.len(), found[0].size, found[0].estimate),
+        (1, 30_000, None)
+    );
+    assert_eq!(found[0].name, "Breaking Bad - Stagione 2");
+    let movie = Target::Movie {
+        imdb: "tt1160419".into(),
+    };
+    let films = serde_json::json!({"streams": [{"infoHash": hash, "title": "Dune 2021\n👤 9 💾 2 GB ⚙️ 1337x"}]});
+    assert_eq!(
+        parse_streams(&films, "Torrentio", &movie, None)[0].size,
+        2 * gb
+    );
+    for (name, count) in [
+        ("Breaking Bad COMPLETE S01-S05 2160p", Some(62)),
+        ("Breaking.Bad.S01-S02-S03.1080p", Some(33)),
+        ("Breaking Bad Season 1-2", Some(20)),
+        ("Breaking Bad - Stagione 3", Some(13)),
+        ("Breaking Bad S01E01-E05", Some(5)),
+        ("Breaking Bad Complete Series", Some(62)),
+        ("Breaking Bad 1080p", Some(13)),
+    ] {
+        assert_eq!(episodes_in(name, &series, Some(2)), count, "{name}");
+    }
+    let anime = Target::Anime {
+        kitsu: "46474".into(),
+        episodes: Some(28),
+    };
+    assert_eq!(episodes_in("Frieren S01 E01-E14", &anime, None), Some(14));
+    assert_eq!(episodes_in("Frieren Season 1", &anime, None), Some(28));
+    assert_eq!(
+        episodes_in("[Raze] Overgeared - 01-10 (Dual-Audio)", &anime, None),
+        Some(10)
+    );
+    assert_eq!(
+        episodes_in(
+            "Breaking Bad - Stagione 01-05 (2008-2013)",
+            &series_target(),
+            Some(2)
+        ),
+        Some(62)
+    );
+}
+
+#[test]
+fn merged_results_keep_every_page_and_other_languages_go() {
+    use ltf_mediabox::stremio::{Target, parse_streams};
+    use ltf_mediabox::torrents::{SourceOutcome, Torrent, merge_outcomes};
+    let hash = "1b42b99b9fbc0e0416a379787f250eb73b7434e3";
+    let item = |source: &str, url: Option<&str>| Torrent {
+        name: "Dune".into(),
+        magnet: format!("magnet:?xt=urn:btih:{hash}"),
+        size: 1,
+        source: source.into(),
+        alternate_sources: vec![],
+        detail_url: url.map(str::to_owned),
+        estimate: None,
+        links: vec![],
+    };
+    let merged = merge_outcomes(vec![
+        SourceOutcome {
+            id: "torrentscsv".into(),
+            result: Ok(vec![item("Torrents-CSV", None)]),
+        },
+        SourceOutcome {
+            id: "tpb".into(),
+            result: Ok(vec![item("TPB", Some("https://tpb.example/1"))]),
+        },
+        SourceOutcome {
+            id: "knaben".into(),
+            result: Ok(vec![item("Knaben", Some("https://knaben.example/1"))]),
+        },
+    ]);
+    let found = &merged.results[0];
+    assert_eq!(found.detail_url.as_deref(), Some("https://tpb.example/1"));
+    assert_eq!(found.links.len(), 2);
+    assert_eq!(
+        found.links[1],
+        ("Knaben".to_owned(), "https://knaben.example/1".to_owned())
+    );
+    let movie = Target::Movie {
+        imdb: "tt1160419".into(),
+    };
+    let streams = serde_json::json!({"streams": [
+        {"infoHash": hash, "title": "Dune FRENCH\n👤 1 💾 2 GB ⚙️ TPB\n🇫🇷"},
+        {"infoHash": "2b42b99b9fbc0e0416a379787f250eb73b7434e3", "title": "Dune MULTi\n👤 1 💾 2 GB ⚙️ TPB\n🇫🇷 / 🇮🇹"},
+        {"infoHash": "3b42b99b9fbc0e0416a379787f250eb73b7434e3", "title": "Dune 1080p\n👤 1 💾 2 GB ⚙️ TPB"}
+    ]});
+    let kept = parse_streams(&streams, "Torrentio", &movie, None);
+    assert_eq!(
+        kept.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["Dune MULTi", "Dune 1080p"]
+    );
+}
