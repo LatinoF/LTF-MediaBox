@@ -1,36 +1,58 @@
+<div align="center">
+
+<img src="docs/images/logo.png" width="96" alt="LTF MediaBox logo">
+
 # LTF MediaBox
 
-Windows desktop media discovery and Torbox manager, built in Rust with native WinUI 3 controls.
+**Discover anime, series, movies and games, and manage your Torbox cloud and downloads in one native Windows app.**
 
-## Build and run
+[![Release](https://img.shields.io/github/v/release/LatinoF/LTF-MediaBox?style=flat-square)](https://github.com/LatinoF/LTF-MediaBox/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows)
+![Rust](https://img.shields.io/badge/Rust-WinUI%203-B7410E?style=flat-square&logo=rust)
+![AI-assisted](https://img.shields.io/badge/AI-assisted-8A2BE2?style=flat-square)
 
-Install Rust's `x86_64-pc-windows-msvc` target, Visual C++ Build Tools, the Windows SDK, and the Windows App Runtime required by Windows Reactor. Then run:
+</div>
+
+> [!NOTE]
+> **AI-assisted project.** The code was written largely with AI tools, under the author's direction.
+
+![Discover](docs/images/discover.png)
+
+## Features
+
+- **Discover**: popular and searched anime, series, movies and games, with details and torrent results from several providers.
+- **Your lists**: AniList anime and Refract series and movies by status; drag a cover to change it.
+- **Torbox**: browse, download and delete cloud items, and add magnets, links or torrent files.
+- **Downloads**: several connections per file, a priority queue, and transfers that resume after a restart.
+- **Fluent design**: light and dark themes, accent colors, icon libraries, fonts, and a tray icon.
+- **Your data**: encrypted export and import, and updates from GitHub releases.
+
+![Torbox](docs/images/torbox.png)
+![Settings](docs/images/settings.png)
+
+## Install
+
+1. Download `LTF-MediaBox.exe` from the [latest release](https://github.com/LatinoF/LTF-MediaBox/releases/latest). It is a single file, with nothing to install.
+2. It needs the [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) and the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
+3. Open **Settings > Integrations** and enter your Torbox and TheMovieDB keys. AniList and Refract are optional.
+
+New versions can be installed from **Settings > General**, or automatically.
+
+## Build
 
 ```powershell
 cargo build --release --target x86_64-pc-windows-msvc
 ```
 
-The executable is `target/x86_64-pc-windows-msvc/release/LTF-MediaBox.exe`.
+This needs Rust with the `x86_64-pc-windows-msvc` target, Visual C++ Build Tools, and the Windows SDK.
 
-## Initial setup
+## Responsible use
 
-Open **Settings**:
+LTF MediaBox does not host or distribute any content. It only shows results from public sources and works with the accounts you connect. It is not meant to help obtain copyrighted material without permission, and it does not encourage doing so. Download only what you have the right to, and follow the laws of your country and the terms of each service.
 
-- **Integrations**: enter your Torbox API key and a TheMovieDB API key, which is needed for series and movies. For AniList, a username is enough for a public list; **Instructions** explains how to get a token for a private one. **Test** checks each connection.
-- **Downloads**: choose the destination folder and how many files download at the same time.
+This project is not affiliated with Torbox, AniList, TheMovieDB, Refract, Steam or any search provider. It uses the TMDB API but is not endorsed or certified by TMDB.
 
-Select **Save** after typing values. Switches and lists are saved at once. Settings are stored in `%APPDATA%\LTF\LTF MediaBox\settings.json`, keys and tokens in `credentials.dat` beside it, encrypted for the current Windows user.
+## License
 
-## Pages
-
-- **Discover**: popular and searched anime, series, movies, and games. **Explore** shows the full list of one kind. Select a cover to see its details and torrents.
-- **Torbox**: your cloud items. Download or delete single files, packs, or a selection, and add magnets, torrent files, or links of supported sites.
-- **My**: your AniList anime by status. Drag a cover onto a status to change it.
-- **Shows** and **Movies**: your Refract series and movies by status, in the same way. A personal key with library access is needed.
-- **Downloads**: local transfers, with several connections per file and the fastest Torbox server. Drag a transfer to change its priority. Unfinished transfers are kept when the app closes and return paused.
-
-The chosen font is copied to a `fonts` folder beside the program, the only place WinUI loads fonts from.
-
-Icons: Font Awesome Free, Tabler Icons, Lucide, Material Icons, and Fluent UI System Icons. Fonts: SIL Open Font License. All licenses are in `assets/licenses`. Game data comes from the Steam store.
-
-This product uses the TMDB API but is not endorsed or certified by TMDB.
+[MIT](LICENSE). Bundled fonts and icons keep their own licenses, listed in [`assets/licenses`](assets/licenses). The vendored `windows-reactor` crate is under MIT or Apache 2.0.
