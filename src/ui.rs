@@ -347,6 +347,7 @@ struct OpenTitle {
     generation: u64,
     progress: Option<std::sync::mpsc::Receiver<torrents::SearchBatch>>,
     torrents: Vec<Torrent>,
+    seadex: Option<ltf_mediabox::seadex::Entry>,
     query: String,
     text: String,
     limit: usize,
@@ -452,6 +453,7 @@ pub enum Message {
     OpenTitlePage(Title),
     SelectMedia(Title),
     TorrentPoll(u64),
+    SeaDexDone(u64, Option<ltf_mediabox::seadex::Entry>),
     TorrentDone(u64, Result<torrents::SearchBatch, String>),
     SortTorrents(torrents::SortColumn),
     ShowMoreTorrents,
@@ -609,6 +611,8 @@ pub struct MediaBox {
     torrent_generation: u64,
     last_torrent_generation: u64,
     torrent_progress: Option<std::sync::mpsc::Receiver<torrents::SearchBatch>>,
+    /// SeaDex entry of the anime open on this page.
+    seadex: Option<ltf_mediabox::seadex::Entry>,
     /// Popular titles by kind; missing while they are loading.
     popular: std::collections::BTreeMap<&'static str, Result<Vec<Title>, String>>,
     /// Kind whose popular titles fill the Discover page.
@@ -927,6 +931,7 @@ impl Component for MediaBox {
             torrent_generation: 0,
             last_torrent_generation: 0,
             torrent_progress: None,
+            seadex: None,
             popular: Default::default(),
             explore: None,
             explore_view: 0,
@@ -1069,7 +1074,9 @@ impl Component for MediaBox {
             });
         }
         // Results for a title page that is open on another page.
-        if let Message::TorrentPoll(generation) | Message::TorrentDone(generation, _) = &msg
+        if let Message::TorrentPoll(generation)
+        | Message::TorrentDone(generation, _)
+        | Message::SeaDexDone(generation, _) = &msg
             && *generation != self.torrent_generation
         {
             let page = self
@@ -2102,6 +2109,11 @@ impl Component for MediaBox {
                 }
             }
             Message::TorrentDone(_, _) => {}
+            Message::SeaDexDone(generation, entry) if generation == self.torrent_generation => {
+                self.seadex = entry;
+                self.sort_torrents();
+            }
+            Message::SeaDexDone(_, _) => {}
             Message::SortTorrents(column) => {
                 let descending = match self.preferences.torrent_sort {
                     Some((active, descending)) if active == column => !descending,
@@ -3515,6 +3527,7 @@ impl MediaBox {
         swap(&mut self.torrent_generation, &mut other.generation);
         swap(&mut self.torrent_progress, &mut other.progress);
         swap(&mut self.torrents, &mut other.torrents);
+        swap(&mut self.seadex, &mut other.seadex);
         swap(&mut self.torrent_query, &mut other.query);
         swap(&mut self.torrent_text, &mut other.text);
         swap(&mut self.torrent_limit, &mut other.limit);
@@ -3857,6 +3870,14 @@ impl MediaBox {
             .map(|title| (title.kind.clone(), title.id.clone()));
         self.exit_torrent_selection();
         self.torrents.clear();
+        self.seadex = None;
+        // SeaDex says which anime releases are the best.
+        if let Some((_, id)) = open.as_ref().filter(|(kind, _)| kind == "Anime") {
+            let id = id.clone();
+            ctx.spawn_background(move |_| {
+                Message::SeaDexDone(generation, ltf_mediabox::seadex::lookup(&id).ok().flatten())
+            });
+        }
         self.torrent_limit = TORRENT_PAGE;
         self.status = "Searching torrents…".into();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -3897,6 +3918,25 @@ impl MediaBox {
         if let Some((column, descending)) = self.preferences.torrent_sort {
             torrents::sort_by(&mut self.torrents, column, descending);
         }
+        // SeaDex picks come first, best before alternatives; the chosen
+        // order stays within each group.
+        if let Some(entry) = &self.seadex {
+            self.torrents.sort_by_key(|torrent| {
+                torrents::magnet_info_hash(&torrent.magnet)
+                    .and_then(|hash| entry.mark(&hash))
+                    .map_or(2, |mark| mark as u8)
+            });
+        }
+    }
+
+    /// The SeaDex entry of the open anime and its release for a torrent.
+    fn seadex_release(
+        &self,
+        torrent: &Torrent,
+    ) -> Option<(&ltf_mediabox::seadex::Entry, &ltf_mediabox::seadex::Release)> {
+        let hash = torrents::magnet_info_hash(&torrent.magnet)?;
+        let entry = self.seadex.as_ref()?;
+        Some((entry, entry.release(&hash)?))
     }
 
     /// What Ctrl+A does on the current page.

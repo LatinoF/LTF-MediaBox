@@ -13,6 +13,7 @@ pub mod memory;
 pub mod migrate;
 pub mod queue;
 pub mod refract;
+pub mod seadex;
 pub mod segments;
 pub mod selection;
 pub mod settings;

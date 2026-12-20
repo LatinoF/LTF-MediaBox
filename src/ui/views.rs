@@ -943,28 +943,77 @@ impl MediaBox {
                 .map(|source| source.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
+            // SeaDex comes first when it lists the release.
+            let seadex = self.seadex_release(torrent).map(|(entry, release)| {
+                let mut about = vec![if release.best {
+                    "SeaDex best release".to_owned()
+                } else {
+                    "SeaDex alternative release".to_owned()
+                }];
+                let mut group = release.group.clone();
+                if release.dual_audio {
+                    group.push_str(if group.is_empty() {
+                        "Dual audio"
+                    } else {
+                        " · Dual audio"
+                    });
+                }
+                if !group.is_empty() {
+                    about.push(group);
+                }
+                if !entry.notes.is_empty() {
+                    about.push(entry.notes.clone());
+                }
+                about.push("Click to open it on SeaDex".to_owned());
+                Button::new()
+                    .style(ButtonStyle::Subtle)
+                    .is_enabled(!multi)
+                    .automation_name(about[0].clone())
+                    .width(26.0)
+                    .height(26.0)
+                    .min_width(0.0)
+                    .min_height(0.0)
+                    .on_click(ctx.message(Message::OpenSourcePage(entry.page())))
+                    .content(padded(0.0, source_icon("SeaDex")))
+                    .tooltip_with(Tooltip::rich(
+                        TextBlock::new()
+                            .text(about.join("\n"))
+                            .max_width(420.0)
+                            .text_wrapping(TextWrapping::Wrap),
+                    ))
+                    .into()
+            });
             // A logo opens the page of the release on its source.
-            let icons = sources
-                .iter()
-                .take(3)
-                .map(
-                    |source| match torrent.links.iter().find(|(known, _)| known == *source) {
-                        Some((_, url)) => Button::new()
-                            .style(ButtonStyle::Subtle)
-                            .is_enabled(!multi)
-                            .automation_name(format!("Open on {source}"))
-                            .width(26.0)
-                            .height(26.0)
-                            .min_width(0.0)
-                            .min_height(0.0)
-                            .on_click(ctx.message(Message::OpenSourcePage(url.clone())))
-                            .content(padded(0.0, source_icon(source)))
-                            .tooltip(format!("Open on {source}")),
-                        None => Border::new()
-                            .width(26.0)
-                            .content(source_icon(source))
-                            .tooltip(format!("{source} has no page for it")),
-                    },
+            let icons = seadex
+                .into_iter()
+                .chain(
+                    sources
+                        .iter()
+                        .take(if self.seadex_release(torrent).is_some() {
+                            2
+                        } else {
+                            3
+                        })
+                        .map(|source| {
+                            match torrent.links.iter().find(|(known, _)| known == *source) {
+                                Some((_, url)) => Button::new()
+                                    .style(ButtonStyle::Subtle)
+                                    .is_enabled(!multi)
+                                    .automation_name(format!("Open on {source}"))
+                                    .width(26.0)
+                                    .height(26.0)
+                                    .min_width(0.0)
+                                    .min_height(0.0)
+                                    .on_click(ctx.message(Message::OpenSourcePage(url.clone())))
+                                    .content(padded(0.0, source_icon(source)))
+                                    .tooltip(format!("Open on {source}")),
+                                None => Border::new()
+                                    .width(26.0)
+                                    .content(source_icon(source))
+                                    .tooltip(format!("{source} has no page for it")),
+                            }
+                        })
+                        .map(View::from),
                 )
                 .collect();
             let content = Grid::new()

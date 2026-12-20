@@ -931,6 +931,7 @@ pub fn source_icon(source: &str) -> View {
         "Knaben" => Some(include_bytes!("../../assets/sources/knaben.png")),
         "LimeTorrents" => Some(include_bytes!("../../assets/sources/limetorrents.png")),
         "Nyaa" => Some(include_bytes!("../../assets/sources/nyaa.png")),
+        "SeaDex" => Some(include_bytes!("../../assets/sources/seadex.png")),
         "SubsPlease" => Some(include_bytes!("../../assets/sources/subsplease.png")),
         "TorrentDownloads" => Some(include_bytes!("../../assets/sources/torrentdownloads.png")),
         "TorrentGalaxy" => Some(include_bytes!("../../assets/sources/torrentgalaxy.png")),

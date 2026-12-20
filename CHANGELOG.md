@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.30.0 - 2026-12-20
+- **Type:** minor
+- **Description:** Anime torrent results show which releases SeaDex lists as the best or an alternative.
+- **Notes:** These results come first, with the SeaDex logo among the providers: hovering it describes the release and clicking it opens the anime's page on SeaDex.
+
 ## v1.29.4 - 2026-12-20
 - **Type:** patch
 - **Description:** Torrent names that a site shortens never cause a result to be hidden or dropped.

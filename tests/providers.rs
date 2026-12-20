@@ -643,3 +643,44 @@ fn shortened_names_never_hide_a_result() {
     assert!(!filter.matches("[Cytox] Mushoku Tensei 1080p"));
     assert!(filter.matches("[Cytox] Mushoku Tensei 1080p Dual-Audio"));
 }
+
+#[test]
+fn seadex_marks_best_and_alternative_releases() {
+    use ltf_mediabox::seadex::{Mark, parse};
+    let answer = serde_json::json!({"items": [{
+        "alID": 108465,
+        "notes": "Thighs is self encode",
+        "comparison": "https://slow.pics/c/a,https://slow.pics/c/b",
+        "incomplete": false,
+        "theoreticalBest": "",
+        "expand": {"trs": [
+            {"infoHash": "0C71C94852E324E39C9D09BD45F35A60F55D9EF8", "isBest": true,
+             "releaseGroup": "Thighs", "tracker": "Nyaa", "dualAudio": true},
+            {"infoHash": "<redacted>", "isBest": true,
+             "releaseGroup": "Thighs", "tracker": "AB", "dualAudio": true},
+            {"infoHash": "1111111111111111111111111111111111111111", "isBest": false,
+             "releaseGroup": "Other", "tracker": "Nyaa", "dualAudio": false}
+        ]}
+    }]});
+    let entry = parse(&answer).unwrap();
+    assert_eq!(entry.notes, "Thighs is self encode");
+    assert_eq!(
+        entry.mark("0c71c94852e324e39c9d09bd45f35a60f55d9ef8"),
+        Some(Mark::Best)
+    );
+    assert_eq!(
+        entry.mark("1111111111111111111111111111111111111111"),
+        Some(Mark::Alternative)
+    );
+    assert_eq!(entry.mark("2222222222222222222222222222222222222222"), None);
+    assert_eq!(entry.releases[1].hash, None);
+    assert_eq!(
+        entry
+            .release("0c71c94852e324e39c9d09bd45f35a60f55d9ef8")
+            .unwrap()
+            .group,
+        "Thighs"
+    );
+    assert_eq!(entry.page(), "https://releases.moe/108465/");
+    assert!(parse(&serde_json::json!({"items": []})).is_none());
+}
