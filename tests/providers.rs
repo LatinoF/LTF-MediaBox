@@ -619,3 +619,27 @@ fn shortened_names_are_completed_from_another_provider_or_the_magnet() {
     assert_eq!(merged.results[1].name, "Long Show S01 1080p Dual-Audio");
     assert_eq!(merged.results[2].name, "Plain name");
 }
+
+#[test]
+fn shortened_names_never_hide_a_result() {
+    use ltf_mediabox::torrents::{Tag, Tags, TorrentFilter, is_relevant};
+    let cut = "[Cytox] Mushoku Tensei: Jobless Reinc…";
+    // Kept although most query words are in the missing part.
+    assert!(is_relevant(
+        cut,
+        "Mushoku Tensei Jobless Reincarnation S03 Dual Audio"
+    ));
+    assert!(!is_relevant("[Group] Something Else…", "Mushoku Tensei"));
+    // The cut word "Reinc" does not count as a sure word.
+    assert!(!is_relevant("Reinc…", "Reincarnation"));
+    // Filters never hide it for a word or tag it may have lost.
+    let mut tags = Tags::default();
+    tags.toggle(Tag::Dual);
+    let filter = TorrentFilter {
+        text: "dual".into(),
+        tags,
+    };
+    assert!(filter.matches(cut));
+    assert!(!filter.matches("[Cytox] Mushoku Tensei 1080p"));
+    assert!(filter.matches("[Cytox] Mushoku Tensei 1080p Dual-Audio"));
+}

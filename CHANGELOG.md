@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.29.4 - 2026-12-20
+- **Type:** patch
+- **Description:** Torrent names that a site shortens never cause a result to be hidden or dropped.
+- **Notes:** When a shortened name can't be completed, the language filters and the torrent search keep it, and it is no longer discarded as unrelated to the title.
+
 ## v1.29.3 - 2026-12-20
 - **Type:** patch
 - **Description:** Torrent names that a site shortens are shown in full, so filters such as DUAL no longer miss them.

@@ -27,7 +27,7 @@ pub struct SearchBatch {
 }
 /// The part before the ellipsis of a name that a site shortened: a "…" or
 /// three or more dots at the end.
-fn shortened(name: &str) -> Option<&str> {
+pub fn shortened(name: &str) -> Option<&str> {
     let name = name.trim_end();
     if let Some(start) = name.strip_suffix('…') {
         return Some(start.trim_end());
@@ -59,6 +59,32 @@ fn magnet_name(magnet: &str) -> Option<String> {
         .map(|(_, value)| value.trim().to_owned())
 }
 
+/// Give a shortened name its whole form from the magnet link, when the link
+/// has it.
+pub fn complete_name(item: &mut Torrent) {
+    if let Some(whole) = magnet_name(&item.magnet)
+        && completes(&item.name, &whole)
+    {
+        item.name = whole;
+    }
+}
+
+/// The words a name shows for sure: for a shortened one, the last word may be
+/// cut, so it does not count.
+fn sure_words(name: &str) -> Vec<String> {
+    let visible = shortened(name).unwrap_or(name);
+    let mut words = visible
+        .to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if shortened(name).is_some() && visible.ends_with(char::is_alphanumeric) {
+        words.pop();
+    }
+    words
+}
+
 pub fn merge_outcomes(outcomes: Vec<SourceOutcome>) -> SearchBatch {
     let mut results: Vec<Torrent> = Vec::new();
     let mut health = std::collections::BTreeMap::new();
@@ -72,11 +98,7 @@ pub fn merge_outcomes(outcomes: Vec<SourceOutcome>) -> SearchBatch {
                         continue;
                     };
                     // Filters read the name, so a shortened one is completed.
-                    if let Some(whole) = magnet_name(&item.magnet)
-                        && completes(&item.name, &whole)
-                    {
-                        item.name = whole;
-                    }
+                    complete_name(&mut item);
                     let link = item
                         .detail_url
                         .clone()
@@ -220,6 +242,11 @@ impl TorrentFilter {
     /// Every word and every chosen language tag must be present. `Cached` is
     /// checked by the caller, which knows what Torbox has.
     pub fn matches(&self, name: &str) -> bool {
+        // A name that a site shortened may hold any word or tag in the part
+        // that is missing, so it is never hidden for lacking one.
+        if shortened(name).is_some() {
+            return true;
+        }
         let lower = name.to_lowercase();
         let wanted = self.tags.0 & !Tag::Cached.bit();
         self.text
@@ -945,6 +972,7 @@ fn search_general(
     };
     // Anime have names in several languages, which makes the comparison useless.
     if loose_source(id) && !matches!(kind, "" | "Anime") {
+        results.iter_mut().for_each(complete_name);
         results.retain(|item| is_relevant(&item.name, query));
     }
     Ok(results)
@@ -959,6 +987,12 @@ pub fn is_relevant(name: &str, query: &str) -> bool {
             .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>()
     };
+    if shortened(name).is_some() {
+        // The missing words may be in the part that was cut off: one sure
+        // word of the query is enough.
+        let query = words(query);
+        return sure_words(name).iter().any(|word| query.contains(word));
+    }
     let (name, query) = (words(name), words(query));
     query.intersection(&name).count() * 5 >= query.len() * 3
 }
@@ -1103,6 +1137,7 @@ pub fn search_title_with_progress(
             // titles would show unrelated anime. Anime have names in several
             // languages, which makes the comparison useless for them.
             if !matches!(kind, "" | "Anime") {
+                results.iter_mut().for_each(complete_name);
                 results.retain(|item| is_relevant(&item.name, query));
             }
             Ok(results)
