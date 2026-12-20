@@ -789,3 +789,33 @@ fn saved_progress_is_read_from_the_partial_file() {
     drop(file);
     assert_eq!(saved_bytes(&destination, Some(100)), 60);
 }
+
+#[test]
+fn anime_are_searched_under_their_season_and_other_names() {
+    use ltf_mediabox::torrents::{anime_queries, season_form};
+    assert_eq!(
+        season_form("Mushoku Tensei: Jobless Reincarnation Season 3").as_deref(),
+        Some("Mushoku Tensei: Jobless Reincarnation S03")
+    );
+    assert_eq!(
+        season_form("Mushoku Tensei: Isekai Ittara Honki Dasu 3rd Season").as_deref(),
+        Some("Mushoku Tensei: Isekai Ittara Honki Dasu S03")
+    );
+    assert_eq!(season_form("Seasonal Tales"), None);
+    assert_eq!(season_form("One Piece"), None);
+    let names = [
+        "Mushoku Tensei III: Isekai Ittara Honki Dasu".to_owned(),
+        "Mushoku Tensei: Jobless Reincarnation Season 3".to_owned(),
+        "Mushoku Tensei: Isekai Ittara Honki Dasu 3rd Season".to_owned(),
+    ];
+    assert_eq!(
+        anime_queries("Mushoku Tensei: Jobless Reincarnation Season 3", &names),
+        [
+            "Mushoku Tensei: Jobless Reincarnation Season 3",
+            "Mushoku Tensei: Jobless Reincarnation S03",
+            "Mushoku Tensei III: Isekai Ittara Honki Dasu",
+            "Mushoku Tensei: Isekai Ittara Honki Dasu 3rd Season",
+        ]
+    );
+    assert_eq!(anime_queries("Bleach", &[]), ["Bleach"]);
+}

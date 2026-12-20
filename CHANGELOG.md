@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.29.2 - 2026-12-20
+- **Type:** patch
+- **Description:** Opening a magnet link no longer brings the app forward, and anime torrent searches find more releases.
+- **Notes:** Several magnets can be opened from the browser one after another while the app stays in the background and on its current page. Nyaa and AnimeTosho are also searched with the season as release groups write it (for example S03) and the anime's other names from AniList.
+
 ## v1.29.1 - 2026-12-17
 - **Type:** patch
 - **Description:** The executable is now named LTF-MediaBox.exe, including in GitHub releases.

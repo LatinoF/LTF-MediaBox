@@ -1255,7 +1255,7 @@ impl Component for MediaBox {
                     .map(|folder| ltf_mediabox::instance::receive_from(&folder))
                     .unwrap_or_default();
                 if !magnets.is_empty() {
-                    self.switch_page("Torbox");
+                    // The page stays where it is; the status says what happens.
                     self.status = "Adding magnet to Torbox…".into();
                 }
                 for magnet in magnets {
@@ -3877,6 +3877,12 @@ impl MediaBox {
                 || {
                     open.as_ref()
                         .and_then(|(kind, id)| ltf_mediabox::stremio::target(kind, id, &tmdb_key))
+                },
+                || {
+                    open.as_ref()
+                        .filter(|(kind, _)| kind == "Anime")
+                        .map(|(_, id)| ltf_mediabox::anilist::other_titles(id))
+                        .unwrap_or_default()
                 },
                 &preferences,
                 |batch| {

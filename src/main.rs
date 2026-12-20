@@ -71,10 +71,13 @@ fn main() {
             .skip(1)
             .find(|arg| arg.starts_with("magnet:"))
         {
+            // Handed over without bringing the window forward, so several
+            // links can be opened from the browser one after another.
             let _ = ltf_mediabox::instance::inbox()
                 .and_then(|folder| ltf_mediabox::instance::send_to(&folder, &magnet));
+        } else {
+            ltf_mediabox::instance::show_running();
         }
-        ltf_mediabox::instance::show_running();
         return;
     }
     if let Ok(executable) = std::env::current_exe() {

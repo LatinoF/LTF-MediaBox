@@ -746,7 +746,7 @@ pub fn search_with_progress(
     settings: &crate::settings::AppSettings,
     on_progress: impl FnMut(SearchBatch),
 ) -> Result<SearchBatch, String> {
-    search_title_with_progress(query, "", || None, || None, settings, on_progress)
+    search_title_with_progress(query, "", || None, || None, Vec::new, settings, on_progress)
 }
 
 /// Ask every enabled source once and report how long each one took. EZTV
@@ -765,6 +765,7 @@ pub fn check_providers(
                 imdb: "tt0133093".into(),
             })
         },
+        Vec::new,
         settings,
         |batch| {
             for (id, error) in batch.health {
@@ -947,13 +948,80 @@ const GENERAL_SOURCES: [&str; 7] = [
     "torrentscsv",
 ];
 
+/// Most searches sent to one anime source for a title.
+const ANIME_QUERIES: usize = 4;
+
+/// "Title Season 3" and "Title 3rd Season" as release groups write them,
+/// "Title S03"; `None` when the name has no season.
+pub fn season_form(name: &str) -> Option<String> {
+    static SEASON: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\s*\b(?:season\s*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s+season)\b")
+            .expect("valid season pattern")
+    });
+    let found = SEASON.captures(name)?;
+    let number = found
+        .get(1)
+        .or_else(|| found.get(2))?
+        .as_str()
+        .parse::<u32>()
+        .ok()?;
+    let form = SEASON
+        .replace(name, format!(" S{number:02}"))
+        .trim()
+        .to_owned();
+    (form != name).then_some(form)
+}
+
+/// What to search anime sources for: the shown title, its season written
+/// as release groups do, and the other names of the anime, without repeats.
+pub fn anime_queries(query: &str, names: &[String]) -> Vec<String> {
+    let mut queries: Vec<String> = Vec::new();
+    let mut add = |name: &str| {
+        let name = name.trim();
+        if !name.is_empty() && !queries.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+            queries.push(name.to_owned());
+        }
+    };
+    add(query);
+    if let Some(form) = season_form(query) {
+        add(&form);
+    }
+    for name in names {
+        add(name);
+        if let Some(form) = season_form(name) {
+            add(&form);
+        }
+    }
+    queries.truncate(ANIME_QUERIES);
+    queries
+}
+
+/// Run `search` for every query; the first answer decides whether the
+/// source failed, later ones only add results.
+fn search_each(
+    queries: &[String],
+    mut search: impl FnMut(&str) -> Result<Vec<Torrent>, String>,
+) -> Result<Vec<Torrent>, String> {
+    let mut results = Vec::new();
+    for (index, query) in queries.iter().enumerate() {
+        match search(query) {
+            Ok(found) => results.extend(found),
+            Err(error) if index == 0 => return Err(error),
+            Err(_) => {}
+        }
+    }
+    Ok(results)
+}
+
 /// Search every enabled provider for a title. `imdb_id` is resolved only for
-/// the provider that needs it, without delaying the others.
+/// the provider that needs it, without delaying the others. `other_names`
+/// gives more names of an anime, asked once by the anime sources.
 pub fn search_title_with_progress(
     query: &str,
     kind: &str,
     imdb_id: impl Fn() -> Option<String> + Sync,
     target: impl Fn() -> Option<crate::stremio::Target> + Sync,
+    other_names: impl Fn() -> Vec<String> + Sync,
     settings: &crate::settings::AppSettings,
     mut on_progress: impl FnMut(SearchBatch),
 ) -> Result<SearchBatch, String> {
@@ -963,19 +1031,32 @@ pub fn search_title_with_progress(
     let looked_up = std::sync::OnceLock::new();
     let looked_up = &looked_up;
     let target = &target;
+    // Anime are also searched under their other names.
+    let named = std::sync::OnceLock::new();
+    let anime_queries = || -> Vec<String> {
+        if kind == "Anime" {
+            named
+                .get_or_init(|| anime_queries(query, &other_names()))
+                .clone()
+        } else {
+            vec![query.to_owned()]
+        }
+    };
+    let anime_queries = &anime_queries;
     let batch = std::thread::scope(|scope| {
         let a = scope.spawn(|| {
             if !settings.provider_enabled("animetosho") {
                 return Ok(vec![]);
             }
             let base = settings.provider_base("animetosho")?;
-            let request = client.get(format!("{base}/json")).query(&[
-                ("only_tor", "1"),
-                ("limit", "100"),
-                ("q", query),
-            ]);
-            let mut results =
-                fetch_json("AnimeTosho", request).and_then(|v| parse_animetosho(&v))?;
+            let mut results = search_each(&anime_queries(), |query| {
+                let request = client.get(format!("{base}/json")).query(&[
+                    ("only_tor", "1"),
+                    ("limit", "100"),
+                    ("q", query),
+                ]);
+                fetch_json("AnimeTosho", request).and_then(|v| parse_animetosho(&v))
+            })?;
             // It also finds words in the names of single files, so other
             // titles would show unrelated anime. Anime have names in several
             // languages, which makes the comparison useless for them.
@@ -1024,15 +1105,16 @@ pub fn search_title_with_progress(
             if !settings.provider_enabled("nyaa") {
                 return Ok(vec![]);
             }
-            let request = client
-                .get(format!("{}/", settings.provider_base("nyaa")?))
-                .query(&[
+            let base = settings.provider_base("nyaa")?;
+            search_each(&anime_queries(), |query| {
+                let request = client.get(format!("{base}/")).query(&[
                     ("page", "rss"),
                     ("q", query),
                     ("c", if kind == "Game" { "6_2" } else { "0_0" }),
                     ("f", "0"),
                 ]);
-            fetch("Nyaa", request).and_then(|v| parse_nyaa(&v))
+                fetch("Nyaa", request).and_then(|v| parse_nyaa(&v))
+            })
         });
         let g = scope.spawn(|| {
             if !settings.provider_enabled("fitgirl") {

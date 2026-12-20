@@ -159,6 +159,34 @@ pub fn parse_library(value: &Value) -> Result<Vec<Title>, String> {
     Ok(titles)
 }
 
+/// Other names of an anime: the romaji title and the Latin-script synonyms,
+/// which release groups often use instead of the English title.
+pub fn other_titles(id: &str) -> Vec<String> {
+    let Ok(id) = id.parse::<u64>() else {
+        return Vec::new();
+    };
+    let body = json!({"query":"query($id:Int){Media(id:$id,type:ANIME){title{romaji english} synonyms}}","variables":{"id":id}});
+    let Ok(value) = http().and_then(|client| {
+        client
+            .post("https://graphql.anilist.co")
+            .json(&body)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(reqwest::blocking::Response::json::<Value>)
+            .map_err(|_| "AniList is unavailable".to_owned())
+    }) else {
+        return Vec::new();
+    };
+    let media = &value["data"]["Media"];
+    [&media["title"]["romaji"], &media["title"]["english"]]
+        .into_iter()
+        .chain(media["synonyms"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|name| name.is_ascii() && !name.trim().is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 pub fn library(token: &str) -> Result<Vec<Title>, String> {
     if token.trim().is_empty() {
         return Err("Set your AniList access token in Settings".into());
