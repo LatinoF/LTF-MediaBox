@@ -25,6 +25,40 @@ pub struct SearchBatch {
     pub results: Vec<Torrent>,
     pub health: std::collections::BTreeMap<String, Option<String>>,
 }
+/// The part before the ellipsis of a name that a site shortened: a "…" or
+/// three or more dots at the end.
+fn shortened(name: &str) -> Option<&str> {
+    let name = name.trim_end();
+    if let Some(start) = name.strip_suffix('…') {
+        return Some(start.trim_end());
+    }
+    let start = name.trim_end_matches('.');
+    (name.len() - start.len() >= 3).then(|| start.trim_end())
+}
+
+/// `other` is the whole of a name that `name` shows only in part.
+fn completes(name: &str, other: &str) -> bool {
+    match shortened(name) {
+        Some(start) => {
+            shortened(other).is_none()
+                && other.len() > start.len()
+                && other
+                    .get(..start.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(start))
+        }
+        None => false,
+    }
+}
+
+/// The name in the magnet link, which some sites keep whole when they
+/// shorten the shown one.
+fn magnet_name(magnet: &str) -> Option<String> {
+    let query = magnet.split_once('?')?.1;
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(key, _)| key == "dn")
+        .map(|(_, value)| value.trim().to_owned())
+}
+
 pub fn merge_outcomes(outcomes: Vec<SourceOutcome>) -> SearchBatch {
     let mut results: Vec<Torrent> = Vec::new();
     let mut health = std::collections::BTreeMap::new();
@@ -33,16 +67,25 @@ pub fn merge_outcomes(outcomes: Vec<SourceOutcome>) -> SearchBatch {
         match outcome.result {
             Ok(items) => {
                 health.insert(outcome.id, None);
-                for item in items {
+                for mut item in items {
                     let Some(key) = magnet_info_hash(&item.magnet) else {
                         continue;
                     };
+                    // Filters read the name, so a shortened one is completed.
+                    if let Some(whole) = magnet_name(&item.magnet)
+                        && completes(&item.name, &whole)
+                    {
+                        item.name = whole;
+                    }
                     let link = item
                         .detail_url
                         .clone()
                         .map(|url| (item.source.clone(), url));
                     if let Some(&index) = seen.get(&key) {
                         let existing = &mut results[index];
+                        if completes(&existing.name, &item.name) {
+                            existing.name.clone_from(&item.name);
+                        }
                         // Every source keeps its page, whichever answered first.
                         if let Some(link) = link
                             && !existing.links.iter().any(|(source, _)| *source == link.0)
@@ -70,7 +113,6 @@ pub fn merge_outcomes(outcomes: Vec<SourceOutcome>) -> SearchBatch {
                         }
                     } else {
                         seen.insert(key, results.len());
-                        let mut item = item;
                         item.links.extend(link);
                         results.push(item);
                     }

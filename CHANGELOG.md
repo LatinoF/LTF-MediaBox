@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.29.3 - 2026-12-20
+- **Type:** patch
+- **Description:** Torrent names that a site shortens are shown in full, so filters such as DUAL no longer miss them.
+- **Notes:** The whole name comes from another provider with the same torrent, or from the name inside the magnet link.
+
 ## v1.29.2 - 2026-12-20
 - **Type:** patch
 - **Description:** Opening a magnet link no longer brings the app forward, and anime torrent searches find more releases.

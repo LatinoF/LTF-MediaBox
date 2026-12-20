@@ -171,7 +171,10 @@ fn search_with_every_provider_disabled_returns_without_network() {
 #[test]
 fn result_size_format_matches_binary_units() {
     assert_eq!(ltf_mediabox::torrents::format_size(0), "—");
-    assert_eq!(ltf_mediabox::torrents::format_size(1_073_741_824), "1.00 GB");
+    assert_eq!(
+        ltf_mediabox::torrents::format_size(1_073_741_824),
+        "1.00 GB"
+    );
 }
 
 #[test]
@@ -571,4 +574,48 @@ fn merged_results_keep_every_page_and_other_languages_go() {
         kept.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["Dune MULTi", "Dune 1080p"]
     );
+}
+
+#[test]
+fn shortened_names_are_completed_from_another_provider_or_the_magnet() {
+    use ltf_mediabox::torrents::{SourceOutcome, Torrent, merge_outcomes};
+    let full =
+        "[Cytox] Mushoku Tensei: Jobless Reincarnation S03E01-E14 1080p CR WEB-DL Dual-Audio";
+    let item = |source: &str, name: &str, magnet: &str| Torrent {
+        name: name.into(),
+        magnet: magnet.into(),
+        size: 1,
+        source: source.into(),
+        estimate: None,
+        links: vec![],
+        alternate_sources: vec![],
+        detail_url: None,
+    };
+    let hash = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    let other = "magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01&dn=Long%20Show%20S01%201080p%20Dual-Audio";
+    let merged = merge_outcomes(vec![
+        SourceOutcome {
+            id: "knaben".into(),
+            result: Ok(vec![
+                item(
+                    "Knaben",
+                    "[Cytox] Mushoku Tensei: Jobless Reincarnation S03E01-E14 1080p C…",
+                    hash,
+                ),
+                item("Knaben", "Long Show S01 1080p...", other),
+                item(
+                    "Knaben",
+                    "Plain name",
+                    "magnet:?xt=urn:btih:1123456789abcdef0123456789abcdef01234567",
+                ),
+            ]),
+        },
+        SourceOutcome {
+            id: "nyaa".into(),
+            result: Ok(vec![item("Nyaa", full, hash)]),
+        },
+    ]);
+    assert_eq!(merged.results[0].name, full);
+    assert_eq!(merged.results[1].name, "Long Show S01 1080p Dual-Audio");
+    assert_eq!(merged.results[2].name, "Plain name");
 }
