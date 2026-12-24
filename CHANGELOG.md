@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.30.3 - 2026-12-24
+- **Type:** patch
+- **Description:** The app no longer opens behind other windows.
+- **Notes:** This applies after an update you install yourself, after importing user data, and when you open the app again while it is already running.
+
 ## v1.30.2 - 2026-12-24
 - **Type:** patch
 - **Description:** The app opens in front after an update you install yourself, and the retry message goes away when the downloads finish.

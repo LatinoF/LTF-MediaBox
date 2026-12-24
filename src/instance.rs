@@ -84,14 +84,55 @@ pub fn old_app_running() -> bool {
     found
 }
 
+/// Put a window above the others and give it the keyboard. Windows refuses
+/// this to an app the user is not in at that moment, such as a copy that was
+/// just started by an update, so the plain request is not enough.
+#[cfg(windows)]
+unsafe fn bring_to_front(window: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::{
+        System::Threading::{AttachThreadInput, GetCurrentThreadId},
+        UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
+            IsHungAppWindow, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+            SetWindowPos,
+        },
+    };
+    unsafe {
+        // On top for a moment, which is always allowed, then a normal window
+        // again that keeps its place above the others.
+        for order in [HWND_TOPMOST, HWND_NOTOPMOST] {
+            SetWindowPos(
+                window,
+                order,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        SetForegroundWindow(window);
+        let front = GetForegroundWindow();
+        // Sharing the input of the app in front lifts the refusal. One that
+        // does not respond would block this one too.
+        if front != window && !front.is_null() && IsHungAppWindow(front) == 0 {
+            let theirs = GetWindowThreadProcessId(front, std::ptr::null_mut());
+            let ours = GetCurrentThreadId();
+            if theirs != 0 && theirs != ours && AttachThreadInput(ours, theirs, 1) != 0 {
+                SetForegroundWindow(window);
+                AttachThreadInput(ours, theirs, 0);
+            }
+        }
+    }
+}
+
 /// Show the window of the running copy, including when it is in the tray.
 #[cfg(windows)]
 pub fn show_running() {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM},
         UI::WindowsAndMessaging::{
-            EnumWindows, GetClassNameW, GetWindowTextW, IsIconic, SW_RESTORE, SW_SHOW,
-            SetForegroundWindow, ShowWindow,
+            EnumWindows, GetClassNameW, GetWindowTextW, IsIconic, SW_RESTORE, SW_SHOW, ShowWindow,
         },
     };
     unsafe extern "system" fn find(window: HWND, found: LPARAM) -> i32 {
@@ -118,7 +159,7 @@ pub fn show_running() {
         if !window.is_null() {
             let minimized = IsIconic(window) != 0;
             ShowWindow(window, if minimized { SW_RESTORE } else { SW_SHOW });
-            SetForegroundWindow(window);
+            bring_to_front(window);
         }
     }
 }
