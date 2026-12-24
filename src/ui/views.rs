@@ -2383,7 +2383,7 @@ impl MediaBox {
                 &format!("Install {}", release.version),
                 Some(ButtonStyle::Accent),
                 !self.update_busy,
-                Message::InstallUpdate,
+                Message::InstallUpdate(true),
             ),
             None => command(
                 ctx,

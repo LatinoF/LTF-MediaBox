@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.30.2 - 2026-12-24
+- **Type:** patch
+- **Description:** The app opens in front after an update you install yourself, and the retry message goes away when the downloads finish.
+- **Notes:** This also applies after importing user data, and with "Start minimized" on. Automatic updates still follow that setting.
+
 ## v1.30.1 - 2026-12-24
 - **Type:** patch
 - **Description:** Downloads with very long names no longer fail at the end with "Cannot finalize downloaded file".

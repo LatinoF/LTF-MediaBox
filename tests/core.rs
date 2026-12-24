@@ -846,3 +846,19 @@ fn complete_partial_file_with_a_long_path_gets_its_name() {
     assert_eq!(content, b"complete");
     assert!(!left);
 }
+
+#[test]
+fn only_a_restart_made_by_hand_opens_in_front() {
+    let asked = |args: &[&str]| {
+        ltf_mediabox::startup::asked_restart(args.iter().map(|arg| (*arg).to_owned()))
+    };
+    assert!(asked(&["app.exe", "--after-update", "12"]));
+    assert!(asked(&["app.exe", "--after-import", "12"]));
+    assert!(!asked(&[
+        "app.exe",
+        "--after-update",
+        "12",
+        "--in-background"
+    ]));
+    assert!(!asked(&["app.exe"]));
+}

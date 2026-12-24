@@ -258,6 +258,9 @@ pub struct CloudTarget {
 #[derive(Default)]
 struct PageMessages(std::collections::BTreeMap<&'static str, String>);
 
+const RETRYING_ONE: &str = "Retrying download";
+const RETRYING_PACK: &str = "Retrying failed files";
+
 impl PageMessages {
     fn set(&mut self, page: &'static str, message: impl Into<String>) {
         self.0.insert(page, message.into());
@@ -422,8 +425,9 @@ pub enum Message {
     CheckUpdates,
     /// Whether it was asked from Settings, and what GitHub has.
     UpdateChecked(bool, Result<Option<ltf_mediabox::update::Release>, String>),
-    InstallUpdate,
-    UpdateReady(Result<PathBuf, String>),
+    /// Whether it was asked for by hand.
+    InstallUpdate(bool),
+    UpdateReady(bool, Result<PathBuf, String>),
     DataPassword(String),
     DataPasswordConfirm(String),
     ExportDialogClosed(ContentDialogResult),
@@ -708,6 +712,10 @@ pub struct MediaBox {
     update_note: String,
     /// Install the found update as soon as no download is running.
     install_when_idle: bool,
+    /// The window still has to come forward after a restart made by hand.
+    front_at_start: bool,
+    /// Downloads started again with Retry, while the status says so.
+    retrying: Vec<Control>,
     /// The password dialog of an export is open.
     export_dialog: bool,
     /// File chosen for an import, while its password is asked.
@@ -854,7 +862,9 @@ impl Component for MediaBox {
             std::thread::sleep(std::time::Duration::from_secs(3));
             Message::AppearanceTick(crate::accent::high_contrast_color())
         });
-        if preferences.start_minimized {
+        let asked_restart = ltf_mediabox::startup::asked_restart(std::env::args());
+        let minimized = preferences.start_minimized && !asked_restart;
+        if minimized {
             start_minimized();
         }
         ltf_mediabox::startup::update();
@@ -866,7 +876,7 @@ impl Component for MediaBox {
                 Message::UpdateChecked(false, ltf_mediabox::update::check())
             });
         }
-        let tray_delay = if preferences.start_minimized {
+        let tray_delay = if minimized || asked_restart {
             300
         } else {
             1500
@@ -957,7 +967,9 @@ impl Component for MediaBox {
             scrolled: Default::default(),
             window_shown: true,
             start_with_windows: ltf_mediabox::startup::is_enabled(),
-            hide_at_start: preferences.start_minimized && preferences.minimize_to_tray,
+            hide_at_start: minimized && preferences.minimize_to_tray,
+            front_at_start: asked_restart,
+            retrying: Vec::new(),
             integration_tests: Default::default(),
             torrents: vec![],
             torrent_query: String::new(),
@@ -1324,6 +1336,9 @@ impl Component for MediaBox {
             }
             Message::InitializeTray => {
                 ltf_mediabox::window_state::watch();
+                if std::mem::take(&mut self.front_at_start) {
+                    ltf_mediabox::instance::show_running();
+                }
                 ltf_mediabox::tray::set_icon(&self.preferences.tray_icon);
                 if !self.preferences.close_to_tray && !self.preferences.minimize_to_tray {
                     return;
@@ -1501,7 +1516,7 @@ impl Component for MediaBox {
                     }
                 }
             }
-            Message::InstallUpdate => {
+            Message::InstallUpdate(asked) => {
                 let Some(release) = self.update.clone() else {
                     return;
                 };
@@ -1520,13 +1535,16 @@ impl Component for MediaBox {
                 self.update_note = format!("Downloading version {}…", release.version);
                 self.status.clone_from(&self.update_note);
                 ctx.spawn_background(move |_| {
-                    Message::UpdateReady(ltf_mediabox::update::download(&release, &executable))
+                    Message::UpdateReady(
+                        asked,
+                        ltf_mediabox::update::download(&release, &executable),
+                    )
                 });
             }
-            Message::UpdateReady(result) => {
+            Message::UpdateReady(asked, result) => {
                 self.update_busy = false;
                 let _ = self.persist_queue();
-                if let Err(error) = result.and_then(|file| restart_into_update(&file)) {
+                if let Err(error) = result.and_then(|file| restart_into_update(&file, asked)) {
                     self.status.clone_from(&error);
                     self.update_note = error;
                 }
@@ -3050,6 +3068,7 @@ impl Component for MediaBox {
             }
             Message::Tick => {
                 self.queue_tick.received();
+                self.end_retry_message();
                 self.install_if_idle(ctx);
                 if let Err(error) = self.persist_queue() {
                     self.set_page_status("Downloads", error);
@@ -3080,7 +3099,7 @@ impl Component for MediaBox {
             }
             Message::Retry(control) => match self.retry_download(&control) {
                 Ok(()) => {
-                    self.status = "Retrying download".into();
+                    self.status = RETRYING_ONE.into();
                     self.schedule_queue_tick(ctx);
                 }
                 Err(error) => self.status = error,
@@ -3094,7 +3113,7 @@ impl Component for MediaBox {
                         failure = Some(error);
                     }
                 }
-                self.status = failure.unwrap_or_else(|| "Retrying failed files".into());
+                self.status = failure.unwrap_or_else(|| RETRYING_PACK.into());
                 self.schedule_queue_tick(ctx);
             }
             Message::Cancel(control) => self.remove_downloads(&[control]),
@@ -4064,7 +4083,7 @@ impl MediaBox {
             }
             return;
         }
-        self.update(Message::InstallUpdate, ctx);
+        self.update(Message::InstallUpdate(false), ctx);
     }
 
     fn autosave(&mut self) {
@@ -4133,8 +4152,27 @@ impl MediaBox {
             control.fail(&error);
             return Err(error);
         }
+        self.retrying.push(control.clone());
         start_download_worker(record, self.torbox_key.clone(), control);
         Ok(())
+    }
+
+    /// Take the retry message away once none of those downloads is running.
+    fn end_retry_message(&mut self) {
+        self.retrying
+            .retain(|control| matches!(control.state(), State::Queued | State::Running));
+        if !self.retrying.is_empty() {
+            return;
+        }
+        let shown = if self.page == "Downloads" {
+            self.status.clone()
+        } else {
+            self.page_messages.get("Downloads")
+        };
+        // Another message may have taken its place meanwhile.
+        if shown == RETRYING_ONE || shown == RETRYING_PACK {
+            self.set_page_status("Downloads", "");
+        }
     }
 
     /// Stop transfers and take them off the list. Finished files are kept;
@@ -4577,17 +4615,28 @@ fn export_user_data(password: &str) -> Result<Option<PathBuf>, String> {
 }
 
 /// Put the downloaded version in place and start it; this one ends.
-fn restart_into_update(downloaded: &std::path::Path) -> Result<(), String> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, ShowWindow};
+fn restart_into_update(downloaded: &std::path::Path, asked: bool) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ASFW_ANY, AllowSetForegroundWindow, SW_HIDE, SW_SHOW, ShowWindow,
+    };
     let app = std::env::current_exe().map_err(|_| "Cannot locate the app to update it")?;
     ltf_mediabox::update::install(downloaded, &app)?;
     let window = ltf_mediabox::tray::main_window();
-    unsafe { ShowWindow(window, SW_HIDE) };
-    let started = std::process::Command::new(&app)
+    unsafe {
+        if asked {
+            // Only the app in front can hand that place to the new copy.
+            AllowSetForegroundWindow(ASFW_ANY);
+        }
+        ShowWindow(window, SW_HIDE);
+    }
+    let mut start = std::process::Command::new(&app);
+    start
         .arg("--after-update")
-        .arg(std::process::id().to_string())
-        .spawn();
-    if started.is_err() {
+        .arg(std::process::id().to_string());
+    if !asked {
+        start.arg(ltf_mediabox::startup::IN_BACKGROUND);
+    }
+    if start.spawn().is_err() {
         unsafe { ShowWindow(window, SW_SHOW) };
         return Err("The update is installed. Close and start the app again to use it.".into());
     }
@@ -4598,12 +4647,18 @@ fn restart_into_update(downloaded: &std::path::Path) -> Result<(), String> {
 /// Replace the app data with an import and start the app again, so nothing
 /// of this session writes over it.
 fn finish_import(bundle: &ltf_mediabox::backup::Bundle) -> Result<(), String> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, ShowWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ASFW_ANY, AllowSetForegroundWindow, SW_HIDE, SW_SHOW, ShowWindow,
+    };
     let folder = data_folder()?;
     let app = std::env::current_exe().map_err(|_| "Cannot locate the app to restart it")?;
     let window = ltf_mediabox::tray::main_window();
-    // Hidden first: the window would otherwise save its own placement.
-    unsafe { ShowWindow(window, SW_HIDE) };
+    // Hidden first: the window would otherwise save its own placement. Only
+    // the app in front can hand that place to the new copy.
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+        ShowWindow(window, SW_HIDE);
+    }
     if let Err(error) = ltf_mediabox::backup::restore(bundle, &folder) {
         unsafe { ShowWindow(window, SW_SHOW) };
         return Err(format!("Import incomplete: {error}"));

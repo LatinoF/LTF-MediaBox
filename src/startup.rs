@@ -2,6 +2,18 @@
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Where Windows notes programs switched off in Task Manager.
+/// Added to `--after-update` when nobody asked for the restart.
+pub const IN_BACKGROUND: &str = "--in-background";
+
+/// Whether this start follows an update or import made by hand. The window
+/// then opens in front, also when the app is set to start minimized.
+pub fn asked_restart(args: impl IntoIterator<Item = String>) -> bool {
+    let args = args.into_iter().collect::<Vec<_>>();
+    args.iter()
+        .any(|arg| arg == "--after-update" || arg == "--after-import")
+        && !args.iter().any(|arg| arg == IN_BACKGROUND)
+}
+
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const NAME: &str = "LTF MediaBox";
 /// Entry of the versions called LTF Boxarr.
