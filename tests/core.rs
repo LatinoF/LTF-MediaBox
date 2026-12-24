@@ -819,3 +819,30 @@ fn anime_are_searched_under_their_season_and_other_names() {
     );
     assert_eq!(anime_queries("Bleach", &[]), ["Bleach"]);
 }
+
+#[test]
+fn complete_partial_file_with_a_long_path_gets_its_name() {
+    use ltf_mediabox::transfer::{Control, State, download_with_resolver_and_size, partial_path};
+    let root = std::env::temp_dir().join(format!("mediabox-long-{}", std::process::id()));
+    let folder = root.join("a".repeat(130)).join("b".repeat(130));
+    std::fs::create_dir_all(&folder).unwrap();
+    let destination = folder.join("Episode 01.mkv");
+    assert!(destination.as_os_str().len() > 260);
+    std::fs::write(partial_path(&destination), b"complete").unwrap();
+    let control = Control::default();
+    // Everything is already there, so the link is never opened.
+    download_with_resolver_and_size(
+        || Ok("http://127.0.0.1:9/unused".into()),
+        destination.clone(),
+        control.clone(),
+        Some(8),
+    );
+    let state = control.state();
+    let detail = control.progress().detail;
+    let content = std::fs::read(&destination).unwrap_or_default();
+    let left = partial_path(&destination).exists();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(state == State::Completed, "{detail}");
+    assert_eq!(content, b"complete");
+    assert!(!left);
+}

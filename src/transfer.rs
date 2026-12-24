@@ -1120,15 +1120,49 @@ impl Job<'_> {
     }
 }
 
+/// The path in the form that Windows accepts beyond 260 characters. The
+/// standard library does this by itself, direct calls to Windows do not.
+#[cfg(windows)]
+fn long_path(path: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let Ok(path) = std::path::absolute(path) else {
+        return path.to_owned();
+    };
+    let (start, skip) = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => (r"\\?\", 0),
+            // \\server\share becomes \\?\UNC\server\share.
+            Prefix::UNC(..) => (r"\\?\UNC\", 2),
+            _ => return path,
+        },
+        _ => return path,
+    };
+    let mut long = std::ffi::OsString::from(start);
+    if skip == 0 {
+        long.push(&path);
+    } else {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let rest = path
+            .as_os_str()
+            .encode_wide()
+            .skip(skip)
+            .collect::<Vec<_>>();
+        long.push(std::ffi::OsString::from_wide(&rest));
+    }
+    long.into()
+}
+
 #[cfg(windows)]
 fn move_without_replace(source: &Path, destination: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-    let target: Vec<u16> = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
+    let wide = |path: &Path| -> Vec<u16> {
+        long_path(path)
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect()
+    };
+    let (source, target) = (wide(source), wide(destination));
     if source[..source.len() - 1].contains(&0) || target[..target.len() - 1].contains(&0) {
         return Err("Invalid download destination".into());
     }
@@ -1286,5 +1320,19 @@ impl Drop for Slot {
             state.running.retain(|control| control.id != self.id);
             changed.notify_all();
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod long_path_tests {
+    use super::long_path;
+    use std::path::Path;
+
+    #[test]
+    fn local_and_network_paths_get_their_long_form() {
+        let long = |path: &str| long_path(Path::new(path)).to_string_lossy().into_owned();
+        assert_eq!(long(r"D:\a\b.mkv"), r"\\?\D:\a\b.mkv");
+        assert_eq!(long(r"\\nas\media\b.mkv"), r"\\?\UNC\nas\media\b.mkv");
+        assert_eq!(long(r"\\?\D:\a\b.mkv"), r"\\?\D:\a\b.mkv");
     }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.30.1 - 2026-12-24
+- **Type:** patch
+- **Description:** Downloads with very long names no longer fail at the end with "Cannot finalize downloaded file".
+- **Notes:** Files that failed this way are kept: Retry completes them without downloading them again.
+
 ## v1.30.0 - 2026-12-20
 - **Type:** minor
 - **Description:** Anime torrent results show which releases SeaDex lists as the best or an alternative.
