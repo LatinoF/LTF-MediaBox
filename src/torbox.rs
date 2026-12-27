@@ -224,6 +224,47 @@ pub fn save_cache_to(path: &std::path::Path, items: &[CloudItem]) -> Result<(), 
         .map_err(|_| "Cannot save cloud cache".into())
 }
 
+/// Name of an item. A magnet without a name keeps its info hash as the name
+/// on Torbox, so the name then comes from its files.
+fn readable_name(item: &Value) -> String {
+    let is_hash = |name: &str| {
+        matches!(name.len(), 32 | 40)
+            && name.chars().all(|c| c.is_ascii_alphanumeric())
+            && name.chars().any(|c| c.is_ascii_digit())
+    };
+    let name = item["name"].as_str().unwrap_or("Unnamed item");
+    if !is_hash(name.trim()) {
+        return name.into();
+    }
+    let files = item["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            let path = file["name"]
+                .as_str()
+                .or_else(|| file["short_name"].as_str())?;
+            Some((path, file["size"].as_u64().unwrap_or(0)))
+        })
+        .collect::<Vec<_>>();
+    // The folder of the torrent, else its largest file.
+    let folder = files
+        .first()
+        .and_then(|(path, _)| path.split_once('/'))
+        .map(|(folder, _)| folder.trim())
+        .filter(|folder| !folder.is_empty() && !is_hash(folder));
+    let largest = || {
+        let (path, _) = files.iter().max_by_key(|(_, size)| *size)?;
+        let file = path.rsplit('/').next()?;
+        Some(file.rsplit_once('.').map_or(file, |(stem, _)| stem))
+    };
+    folder
+        .or_else(largest)
+        .filter(|found| !found.is_empty())
+        .unwrap_or(name)
+        .to_owned()
+}
+
 pub fn parse_items(value: &Value, kind: &str, queued: bool) -> Result<Vec<CloudItem>, String> {
     if value["success"].as_bool() != Some(true) {
         return Err("Torbox rejected the request".into());
@@ -247,7 +288,7 @@ pub fn parse_items(value: &Value, kind: &str, queued: bool) -> Result<Vec<CloudI
         .filter_map(|item| {
             Some(CloudItem {
                 id: item["id"].as_u64()?,
-                name: item["name"].as_str().unwrap_or("Unnamed item").into(),
+                name: readable_name(item),
                 kind: kind.into(),
                 queued,
                 ready: !queued

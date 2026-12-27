@@ -69,6 +69,15 @@ pub fn complete_name(item: &mut Torrent) {
     }
 }
 
+/// Torbox shows the info hash as the name of a magnet without one.
+fn name_magnet(item: &mut Torrent) {
+    if magnet_name(&item.magnet).is_none_or(|name| name.is_empty())
+        && shortened(&item.name).is_none()
+    {
+        push_name(&mut item.magnet, &item.name);
+    }
+}
+
 /// The words a name shows for sure: for a shortened one, the last word may be
 /// cut, so it does not count.
 fn sure_words(name: &str) -> Vec<String> {
@@ -99,6 +108,7 @@ pub fn merge_outcomes(outcomes: Vec<SourceOutcome>) -> SearchBatch {
                     };
                     // Filters read the name, so a shortened one is completed.
                     complete_name(&mut item);
+                    name_magnet(&mut item);
                     let link = item
                         .detail_url
                         .clone()
@@ -311,6 +321,11 @@ pub fn sort_by(items: &mut [Torrent], column: SortColumn, descending: bool) {
 /// before its metadata has been fetched.
 pub fn build_magnet(hash: &str, name: &str) -> String {
     let mut magnet = format!("magnet:?xt=urn:btih:{hash}");
+    push_name(&mut magnet, name);
+    magnet
+}
+
+fn push_name(magnet: &mut String, name: &str) {
     if !name.trim().is_empty() {
         magnet.push_str("&dn=");
         for byte in name.trim().bytes() {
@@ -322,7 +337,6 @@ pub fn build_magnet(hash: &str, name: &str) -> String {
             }
         }
     }
-    magnet
 }
 
 /// Text of a provider's answer, see `fetch`.
@@ -908,6 +922,15 @@ fn path_segment(query: &str) -> String {
         })
 }
 
+/// A source whose answer cannot be read fails alone, not the whole search.
+fn contained(
+    id: &str,
+    search: impl FnOnce() -> Result<Vec<Torrent>, String>,
+) -> Result<Vec<Torrent>, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(search))
+        .unwrap_or_else(|_| Err(format!("{id} failed")))
+}
+
 /// Search one of the general sites.
 fn search_general(
     client: &reqwest::blocking::Client,
@@ -970,7 +993,7 @@ fn search_general(
         }
         _ => return Err("Unknown provider".into()),
     };
-    // Anime have names in several languages, which makes the comparison useless.
+    // Anime are compared with all of their names, by the caller.
     if loose_source(id) && !matches!(kind, "" | "Anime") {
         results.iter_mut().for_each(complete_name);
         results.retain(|item| is_relevant(&item.name, query));
@@ -990,11 +1013,89 @@ pub fn is_relevant(name: &str, query: &str) -> bool {
     if shortened(name).is_some() {
         // The missing words may be in the part that was cut off: one sure
         // word of the query is enough.
-        let query = words(query);
+        let query = telling(&words(query));
         return sure_words(name).iter().any(|word| query.contains(word));
     }
     let (name, query) = (words(name), words(query));
-    query.intersection(&name).count() * 5 >= query.len() * 3
+    let most = |query: &std::collections::BTreeSet<String>| {
+        query.intersection(&name).count() * 5 >= query.len() * 3
+    };
+    most(&query) && most(&telling(&query))
+}
+
+/// The words that tell titles apart: without "the", "of" and the like, unless
+/// the title has nothing else.
+fn telling(words: &std::collections::BTreeSet<String>) -> std::collections::BTreeSet<String> {
+    const FILLERS: [&str; 14] = [
+        "a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "the", "to", "with", "s",
+    ];
+    let telling = words
+        .iter()
+        .filter(|word| !FILLERS.contains(&word.as_str()))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    if telling.is_empty() {
+        words.clone()
+    } else {
+        telling
+    }
+}
+
+/// Whether a release belongs to an anime with any of these names. Releases
+/// also leave out the season or everything after the colon: "Magi - 01".
+pub fn is_relevant_anime(name: &str, names: &[String]) -> bool {
+    let release = release_title(name);
+    let joined = plain_words(name).concat();
+    names.iter().any(|title| {
+        is_relevant(name, title)
+            || season_form(title).is_some_and(|form| is_relevant(name, &form))
+            || without_season(title).is_some_and(|short| is_relevant(name, &short))
+            || title.split_once(':').is_some_and(|(head, _)| {
+                let head = plain_words(head);
+                // One word alone also starts the names of other anime.
+                match head.len() {
+                    0 => false,
+                    1 => release == head,
+                    _ => release.starts_with(&head),
+                }
+            })
+            // Written without spaces: "KoeNoKatachi720p".
+            || Some(plain_words(title).concat())
+                .is_some_and(|title| title.chars().count() >= 8 && joined.contains(&title))
+    })
+}
+
+fn plain_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The words of a release name up to its season, episode, year or details.
+fn release_title(name: &str) -> Vec<String> {
+    let mut rest = name.trim_start();
+    while let Some((_, after)) = rest
+        .strip_prefix('[')
+        .and_then(|inside| inside.split_once(']'))
+    {
+        rest = after.trim_start();
+    }
+    let rest = rest.split(['[', '(']).next().unwrap_or(rest);
+    let words = plain_words(rest);
+    // The first word is always part of the title, as in "86 - 12".
+    let end = words
+        .iter()
+        .skip(1)
+        .position(|word| {
+            let numbered = word
+                .trim_start_matches(['s', 'e'])
+                .starts_with(|character: char| character.is_ascii_digit());
+            numbered || matches!(word.as_str(), "season" | "complete" | "batch")
+        })
+        .map_or(words.len(), |at| at + 1);
+    words[..end].to_vec()
 }
 
 /// The Pirate Bay lists games in the categories 400 to 499.
@@ -1026,6 +1127,13 @@ const GENERAL_SOURCES: [&str; 7] = [
 
 /// Most searches sent to one anime source for a title.
 const ANIME_QUERIES: usize = 4;
+
+/// "Title Season 3" as "Title"; `None` when the name has no season.
+fn without_season(name: &str) -> Option<String> {
+    let form = season_form(name)?;
+    let (title, _) = form.rsplit_once(" S")?;
+    (!title.trim().is_empty()).then(|| title.trim().to_owned())
+}
 
 /// "Title Season 3" and "Title 3rd Season" as release groups write them,
 /// "Title S03"; `None` when the name has no season.
@@ -1109,16 +1217,24 @@ pub fn search_title_with_progress(
     let target = &target;
     // Anime are also searched under their other names.
     let named = std::sync::OnceLock::new();
+    let names = || named.get_or_init(&other_names).as_slice();
     let anime_queries = || -> Vec<String> {
         if kind == "Anime" {
-            named
-                .get_or_init(|| anime_queries(query, &other_names()))
-                .clone()
+            anime_queries(query, names())
         } else {
             vec![query.to_owned()]
         }
     };
     let anime_queries = &anime_queries;
+    // Loose sources fill their answers with other anime, and the short names
+    // of some anime, such as "SnK", are found inside other words.
+    let keep_anime = |results: &mut Vec<Torrent>| {
+        let mut titles = vec![query.to_owned()];
+        titles.extend_from_slice(names());
+        results.iter_mut().for_each(complete_name);
+        results.retain(|item| is_relevant_anime(&item.name, &titles));
+    };
+    let keep_anime = &keep_anime;
     let batch = std::thread::scope(|scope| {
         let a = scope.spawn(|| {
             if !settings.provider_enabled("animetosho") {
@@ -1134,9 +1250,10 @@ pub fn search_title_with_progress(
                 fetch_json("AnimeTosho", request).and_then(|v| parse_animetosho(&v))
             })?;
             // It also finds words in the names of single files, so other
-            // titles would show unrelated anime. Anime have names in several
-            // languages, which makes the comparison useless for them.
-            if !matches!(kind, "" | "Anime") {
+            // titles would show unrelated anime.
+            if kind == "Anime" {
+                keep_anime(&mut results);
+            } else if !kind.is_empty() {
                 results.iter_mut().for_each(complete_name);
                 results.retain(|item| is_relevant(&item.name, query));
             }
@@ -1183,7 +1300,7 @@ pub fn search_title_with_progress(
                 return Ok(vec![]);
             }
             let base = settings.provider_base("nyaa")?;
-            search_each(&anime_queries(), |query| {
+            let mut results = search_each(&anime_queries(), |query| {
                 let request = client.get(format!("{base}/")).query(&[
                     ("page", "rss"),
                     ("q", query),
@@ -1191,7 +1308,11 @@ pub fn search_title_with_progress(
                     ("f", "0"),
                 ]);
                 fetch("Nyaa", request).and_then(|v| parse_nyaa(&v))
-            })
+            })?;
+            if kind == "Anime" {
+                keep_anime(&mut results);
+            }
+            Ok(results)
         });
         let g = scope.spawn(|| {
             if !settings.provider_enabled("fitgirl") {
@@ -1258,11 +1379,13 @@ pub fn search_title_with_progress(
                 let sender = sender.clone();
                 let client = &client;
                 scope.spawn(move || {
-                    let result = settings.provider_base(id).and_then(|base| {
-                        match looked_up.get_or_init(target) {
-                            Some(found) => crate::stremio::search(client, &base, name, found),
-                            None => Ok(vec![]),
-                        }
+                    let result = contained(id, || {
+                        settings.provider_base(id).and_then(|base| {
+                            match looked_up.get_or_init(target) {
+                                Some(found) => crate::stremio::search(client, &base, name, found),
+                                None => Ok(vec![]),
+                            }
+                        })
                     });
                     let _ = sender.send(SourceOutcome {
                         id: id.into(),
@@ -1276,7 +1399,13 @@ pub fn search_title_with_progress(
                 let sender = sender.clone();
                 let client = &client;
                 scope.spawn(move || {
-                    let result = search_general(client, settings, id, query, kind);
+                    let result = contained(id, || {
+                        let mut results = search_general(client, settings, id, query, kind)?;
+                        if kind == "Anime" {
+                            keep_anime(&mut results);
+                        }
+                        Ok(results)
+                    });
                     let _ = sender.send(SourceOutcome {
                         id: id.into(),
                         result,

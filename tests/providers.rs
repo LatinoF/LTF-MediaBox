@@ -684,3 +684,115 @@ fn seadex_marks_best_and_alternative_releases() {
     assert_eq!(entry.page(), "https://releases.moe/108465/");
     assert!(parse(&serde_json::json!({"items": []})).is_none());
 }
+
+#[test]
+fn unrelated_anime_are_left_out() {
+    use ltf_mediabox::torrents::is_relevant_anime;
+    let magi = ["Magi: The Labyrinth of Magic".to_owned()];
+    for kept in [
+        "[sam] Magi Season 1: The Labyrinth of Magic (BD 1080p HEVC x265 10-bit FLAC) [Dual-Audio]",
+        "Magi S01 The Labyrinth of Magic 1080p-Hi10p BluRay FLAC2.0 x264 [CTR]",
+        "[Judas] Magi - The Labyrinth of Magic (Seasons 1-2) [BD 1080p]",
+        "[HorribleSubs] Magi - 01 [720p].mkv",
+        "Magi.S01.1080p.BluRay.x265",
+    ] {
+        assert!(is_relevant_anime(kept, &magi), "{kept}");
+    }
+    for dropped in [
+        "[bonkai77] Fairy Tail (2009) [BD-1080p] [DUAL-AUDIO] [x265] [HEVC] [AAC] [10bit]",
+        "[Anime Time] KonoSuba - God's Blessing On This Wonderful World! (Season 1,2,3 + OVA + Movie)",
+        "Witch Hat Atelier S01 1080p CR WEB-DL DUAL AAC2.0 H 264-VARYG (Tongari Boushi no Atelier)",
+        "[EMBER] Frieren: Beyond Journey`s End (2023) (Season 1) [BDRip]",
+        "[UDF] Magi - The Adventures of Sinbad (BDRip 1080p x265) [dual-audio] [v2]",
+    ] {
+        assert!(!is_relevant_anime(dropped, &magi), "{dropped}");
+    }
+    let mushoku = [
+        "Mushoku Tensei: Jobless Reincarnation Season 3".to_owned(),
+        "Mushoku Tensei III: Isekai Ittara Honki Dasu".to_owned(),
+    ];
+    for kept in [
+        "[Cytox] Mushoku Tensei: Jobless Reincarnation S03E14 1080p CR WEB-DL Dual-Audio",
+        "[SubsPlease] Mushoku Tensei III - Isekai Ittara Honki Dasu - 04 (1080p)",
+        "[Group] Mushoku Tensei III - 04 (1080p)",
+    ] {
+        assert!(is_relevant_anime(kept, &mushoku), "{kept}");
+    }
+    let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let eighty_six = names(&["86: Eighty Six", "86 EIGHTY-SIX"]);
+    assert!(is_relevant_anime(
+        "[Erai-raws] 86 (2021) - 12 END [1080p]",
+        &eighty_six
+    ));
+    assert!(!is_relevant_anime(
+        "BusinessCards MX 4 86 - Multilanguage",
+        &eighty_six
+    ));
+    let slayer = names(&["Demon Slayer: Kimetsu no Yaiba"]);
+    assert!(is_relevant_anime(
+        "[AnimeKaizoku] Demon Slayer - Infinity Train 1080p",
+        &slayer
+    ));
+    let voice = names(&["Koe no Katachi", "A Silent Voice"]);
+    assert!(is_relevant_anime(
+        "LazyTSKoeNoKatachi720pBC0FE090.mkv",
+        &voice
+    ));
+    let titan = names(&["Attack on Titan", "SnK", "AoT"]);
+    assert!(!is_relevant_anime(
+        "[Doomdos] - AOTU Shijie Reborn - S01E05",
+        &titan
+    ));
+    let frieren = ["Frieren: Beyond Journey's End Season 2".to_owned()];
+    assert!(is_relevant_anime("[Group] Frieren S02E03 1080p", &frieren));
+}
+
+#[test]
+fn a_magnet_without_a_name_gets_the_one_of_the_release() {
+    use ltf_mediabox::torrents::{SourceOutcome, Torrent, merge_outcomes};
+    let hash = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    let merged = merge_outcomes(vec![SourceOutcome {
+        id: "nyaa".into(),
+        result: Ok(vec![Torrent {
+            name: "Blue Box S02E04".into(),
+            magnet: hash.into(),
+            size: 1,
+            source: "Nyaa".into(),
+            estimate: None,
+            links: vec![],
+            alternate_sources: vec![],
+            detail_url: None,
+        }]),
+    }]);
+    assert_eq!(
+        merged.results[0].magnet,
+        format!("{hash}&dn=Blue%20Box%20S02E04")
+    );
+}
+
+#[test]
+fn cloud_items_named_by_their_hash_take_the_name_of_their_files() {
+    use ltf_mediabox::torbox::parse_items;
+    let hash = "37f21ffa8bb6f0bc2ee83861fa9275929f70aecc";
+    let name = |name: &str, files: serde_json::Value| {
+        let answer = serde_json::json!({"success": true, "data": [
+            {"id": 1, "name": name, "files": files}
+        ]});
+        parse_items(&answer, "torrent", false).unwrap()[0]
+            .name
+            .clone()
+    };
+    let episode = "Blue.Box.S02E04.1080p.H.264-VARYG";
+    let single = serde_json::json!([{"id": 1, "name": format!("{episode}.mkv"), "size": 5}]);
+    assert_eq!(name(hash, single.clone()), episode);
+    let inside = serde_json::json!([{"id": 1, "name": format!("{hash}/{episode}.mkv"), "size": 5}]);
+    assert_eq!(name(hash, inside), episode);
+    let pack = serde_json::json!([
+        {"id": 1, "name": "Blue Box S02/01.mkv", "size": 5},
+        {"id": 2, "name": "Blue Box S02/02.mkv", "size": 6}
+    ]);
+    assert_eq!(name(hash, pack), "Blue Box S02");
+    assert_eq!(name("Own name", single), "Own name");
+    // Nothing better is known before the files are.
+    assert_eq!(name(hash, serde_json::json!([])), hash);
+}

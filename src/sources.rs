@@ -12,7 +12,7 @@ fn unescape(text: &str) -> String {
     while let Some(start) = rest.find('&') {
         output.push_str(&rest[..start]);
         rest = &rest[start..];
-        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+        let Some(end) = rest.bytes().take(12).position(|byte| byte == b';') else {
             output.push('&');
             rest = &rest[1..];
             continue;
@@ -292,4 +292,20 @@ pub fn parse_limetorrents(xml: &str) -> Vec<Torrent> {
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unescape;
+
+    #[test]
+    fn entities_next_to_wide_characters_are_read() {
+        assert_eq!(unescape("A &amp; B"), "A & B");
+        // The twelfth byte after the ampersand is inside a character.
+        assert_eq!(unescape("Q&A Frieren\u{fe31}x"), "Q&A Frieren\u{fe31}x");
+        for lead in 0..14 {
+            let text = format!("&{}\u{fe31}\u{fe31}\u{fe31}\u{fe31}", "a".repeat(lead));
+            assert_eq!(unescape(&text), text);
+        }
+    }
 }

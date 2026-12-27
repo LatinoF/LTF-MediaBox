@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.30.4 - 2026-12-27
+- **Type:** patch
+- **Description:** Anime searches no longer show unrelated torrents, Torbox items show a readable name instead of a code, and status messages go away after a few seconds.
+- **Notes:** Releases are compared with all the names of the anime on AniList. A search also no longer fails completely when one provider's answer contains certain special characters.
+
 ## v1.30.3 - 2026-12-24
 - **Type:** patch
 - **Description:** The app no longer opens behind other windows.

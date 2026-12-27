@@ -258,6 +258,33 @@ pub struct CloudTarget {
 #[derive(Default)]
 struct PageMessages(std::collections::BTreeMap<&'static str, String>);
 
+/// A message and when it was first seen on screen.
+#[derive(Default)]
+struct Seen(Option<(String, std::time::Instant)>);
+
+impl Seen {
+    /// Whether this message has been on screen long enough to go away. Work
+    /// in progress ends with an ellipsis and stays until it is done.
+    fn is_over(&mut self, page: &str, message: &str, now: std::time::Instant) -> bool {
+        if message.is_empty() || message.ends_with('…') || message.ends_with("...") {
+            self.0 = None;
+            return false;
+        }
+        let shown = format!("{page}\n{message}");
+        match &self.0 {
+            Some((known, since)) if *known == shown => {
+                // Long messages take longer to read.
+                let seconds = if message.chars().count() > 70 { 8 } else { 4 };
+                now.duration_since(*since) >= std::time::Duration::from_secs(seconds)
+            }
+            _ => {
+                self.0 = Some((shown, now));
+                false
+            }
+        }
+    }
+}
+
 const RETRYING_ONE: &str = "Retrying download";
 const RETRYING_PACK: &str = "Retrying failed files";
 
@@ -714,6 +741,12 @@ pub struct MediaBox {
     install_when_idle: bool,
     /// The window still has to come forward after a restart made by hand.
     front_at_start: bool,
+    /// How long the status and the note beside the list have been shown.
+    status_seen: Seen,
+    note_seen: Seen,
+    /// Messages about something that still applies, such as a missing key or
+    /// a list that could not be loaded. They stay until something replaces them.
+    lasting: std::collections::BTreeSet<String>,
     /// Downloads started again with Retry, while the status says so.
     retrying: Vec<Control>,
     /// The password dialog of an export is open.
@@ -970,6 +1003,9 @@ impl Component for MediaBox {
             hide_at_start: minimized && preferences.minimize_to_tray,
             front_at_start: asked_restart,
             retrying: Vec::new(),
+            status_seen: Seen::default(),
+            note_seen: Seen::default(),
+            lasting: Default::default(),
             integration_tests: Default::default(),
             torrents: vec![],
             torrent_query: String::new(),
@@ -1357,6 +1393,7 @@ impl Component for MediaBox {
                         }
                     }
                     Err(error) => {
+                        self.lasting.insert(error.clone());
                         self.status = error;
                         // The taskbar may not be ready yet right after signing in.
                         ctx.spawn_background(|_| {
@@ -1682,6 +1719,9 @@ impl Component for MediaBox {
                     ltf_mediabox::memory::trim();
                 }
                 self.window_shown = shown;
+                if shown {
+                    self.expire_messages();
+                }
                 if self.page != "Torbox"
                     || self.selected.is_some()
                     || self.multi_select
@@ -1721,7 +1761,7 @@ impl Component for MediaBox {
                         self.cloud_check_failed = true;
                         self.cloud_check_after =
                             std::time::Instant::now() + torbox::retry_delay(&error);
-                        self.set_page_status("Torbox", error);
+                        self.set_lasting_status("Torbox", error);
                     }
                 }
             }
@@ -2321,7 +2361,7 @@ impl Component for MediaBox {
                             }
                             self.set_page_status("Torbox", message);
                         }
-                        Err(e) => self.set_page_status("Torbox", e),
+                        Err(e) => self.set_lasting_status("Torbox", e),
                     }
                 }
                 if restart && !self.torbox_key.trim().is_empty() {
@@ -2849,6 +2889,7 @@ impl Component for MediaBox {
                     }
                     Err(error) => error,
                 };
+                self.lasting.insert(message.clone());
                 self.set_page_status("Shows", message.clone());
                 self.set_page_status("Movies", message);
             }
@@ -2957,6 +2998,7 @@ impl Component for MediaBox {
                     }
                     Err(error) => error,
                 };
+                self.lasting.insert(message.clone());
                 self.set_library_status(message);
             }
             Message::LibraryDone(_, _) => {}
@@ -2991,8 +3033,9 @@ impl Component for MediaBox {
                     self.my_titles.clear();
                     self.library_loaded = false;
                     self.pending_status.clear();
-                    self.page_messages
-                        .set("My", "Refresh AniList to load the selected account");
+                    let message = "Refresh AniList to load the selected account";
+                    self.lasting.insert(message.into());
+                    self.page_messages.set("My", message);
                 }
             }
             Message::InputAnilistUsername(v) => {
@@ -3002,8 +3045,9 @@ impl Component for MediaBox {
                     self.my_titles.clear();
                     self.library_loaded = false;
                     self.pending_status.clear();
-                    self.page_messages
-                        .set("My", "Refresh AniList to load the selected account");
+                    let message = "Refresh AniList to load the selected account";
+                    self.lasting.insert(message.into());
+                    self.page_messages.set("My", message);
                 }
             }
             Message::InputClientId(v) => self.anilist_client_id = v,
@@ -4157,6 +4201,30 @@ impl MediaBox {
         Ok(())
     }
 
+    /// Take messages away a few seconds after they appeared.
+    fn expire_messages(&mut self) {
+        let now = std::time::Instant::now();
+        let working = self.torrent_progress.is_some()
+            || self.status == RETRYING_ONE
+            || self.status == RETRYING_PACK
+            || self.lasting.contains(&self.status);
+        if !working && self.status_seen.is_over(self.page, &self.status, now) {
+            self.status.clear();
+        }
+        if let Some((id, note)) = &self.list_note
+            && self.note_seen.is_over(id, note, now)
+        {
+            self.list_note = None;
+        }
+    }
+
+    /// Show a message that stays as long as nothing replaces it.
+    fn set_lasting_status(&mut self, page: &'static str, message: impl Into<String>) {
+        let message = message.into();
+        self.lasting.insert(message.clone());
+        self.set_page_status(page, message);
+    }
+
     /// Take the retry message away once none of those downloads is running.
     fn end_retry_message(&mut self) {
         self.retrying
@@ -4548,7 +4616,7 @@ impl MediaBox {
 
     fn request_cloud_refresh(&mut self, ctx: &ComponentContext<Self>, force: bool) {
         if self.torbox_key.trim().is_empty() {
-            self.set_page_status("Torbox", "Set your Torbox API key in Settings");
+            self.set_lasting_status("Torbox", "Set your Torbox API key in Settings");
             return;
         }
         if self.cloud_refresh.request(force) {
@@ -4678,6 +4746,26 @@ fn finish_import(bundle: &ltf_mediabox::backup::Bundle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_go_away_after_a_few_seconds() {
+        let start = std::time::Instant::now();
+        let at = |seconds| start + std::time::Duration::from_secs(seconds);
+        let mut seen = Seen::default();
+        assert!(!seen.is_over("My", "Title moved to Completed", at(0)));
+        assert!(!seen.is_over("My", "Title moved to Completed", at(2)));
+        assert!(seen.is_over("My", "Title moved to Completed", at(4)));
+        // A new message gets its own time.
+        assert!(!seen.is_over("My", "Other moved to Watching", at(4)));
+        assert!(!seen.is_over("My", "Other moved to Watching", at(6)));
+        // Work in progress stays.
+        assert!(!seen.is_over("My", "Moving Title to Completed…", at(20)));
+        assert!(!seen.is_over("My", "Moving Title to Completed…", at(90)));
+        let long = "x".repeat(100);
+        assert!(!seen.is_over("My", &long, at(100)));
+        assert!(!seen.is_over("My", &long, at(106)));
+        assert!(seen.is_over("My", &long, at(108)));
+    }
 
     #[test]
     fn add_field_takes_one_magnet_or_link_per_line() {
