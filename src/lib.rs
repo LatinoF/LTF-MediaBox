@@ -5,6 +5,7 @@ pub mod cdn;
 pub mod color;
 pub mod credentials;
 pub mod discover;
+pub mod dubs;
 pub mod fonts;
 pub mod instance;
 pub mod layout;

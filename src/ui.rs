@@ -258,6 +258,10 @@ pub struct CloudTarget {
 #[derive(Default)]
 struct PageMessages(std::collections::BTreeMap<&'static str, String>);
 
+/// The sources of English dubs change a few times a day.
+const DUBS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3 * 60 * 60);
+const DUBS_RETRY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// A message and when it was first seen on screen.
 #[derive(Default)]
 struct Seen(Option<(String, std::time::Instant)>);
@@ -474,6 +478,7 @@ pub enum Message {
     SyncInterval(String),
     CloudTick,
     LiveTick,
+    DubsDone(ltf_mediabox::dubs::Dubs),
     CloudChecked(u64, Result<torbox::CloudCheck, String>),
     Query(String),
     SearchDue(u64, String),
@@ -657,6 +662,9 @@ pub struct MediaBox {
     loading_library: bool,
     titles: Vec<Title>,
     my_titles: Vec<Title>,
+    /// English dubs of anime, and when to look at them again.
+    dubs: ltf_mediabox::dubs::Dubs,
+    dubs_after: std::time::Instant,
     library_filter: &'static str,
     /// Status tab under the anime being dragged.
     drag_tab: Option<&'static str>,
@@ -991,6 +999,8 @@ impl Component for MediaBox {
             loading_library: false,
             titles: vec![],
             my_titles: vec![],
+            dubs: Default::default(),
+            dubs_after: std::time::Instant::now(),
             library_filter: "CURRENT",
             drag_tab: None,
             pending_status: Default::default(),
@@ -1721,6 +1731,10 @@ impl Component for MediaBox {
                 self.window_shown = shown;
                 if shown {
                     self.expire_messages();
+                    if std::time::Instant::now() >= self.dubs_after {
+                        self.dubs_after = std::time::Instant::now() + DUBS_INTERVAL;
+                        ctx.spawn_background(|_| Message::DubsDone(ltf_mediabox::dubs::load()));
+                    }
                 }
                 if self.page != "Torbox"
                     || self.selected.is_some()
@@ -1743,6 +1757,12 @@ impl Component for MediaBox {
                 ctx.spawn_background(move |_| {
                     Message::CloudChecked(revision, torbox::check(&key, with_queues))
                 });
+            }
+            Message::DubsDone(dubs) => {
+                if !dubs.is_complete() {
+                    self.dubs_after = std::time::Instant::now() + DUBS_RETRY;
+                }
+                self.dubs.update(dubs);
             }
             Message::CloudChecked(revision, result) => {
                 self.cloud_checking = false;

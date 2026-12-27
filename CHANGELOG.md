@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.31.0 - 2026-12-27
+- **Type:** minor
+- **Description:** English dub information for anime, below the description on their page and under the covers in My AniList.
+- **Notes:** Shows whether there is a dub, the episodes out so far with a progress bar, and the start date of announced dubs. The information comes from MAL-Dubs and Anime Dub Status.
+
 ## v1.30.5 - 2026-12-27
 - **Type:** patch
 - **Description:** Torrents found on several sites show their most complete name, and the filters check all of their names.

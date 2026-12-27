@@ -112,6 +112,8 @@ pub fn parse_entry(item: &Value) -> Option<Entry> {
             year: item["year"].as_u64(),
             list_status: item["status"].as_str().map(str::to_owned),
             genres: Vec::new(),
+            mal_id: None,
+            release: None,
         },
         refract_id: item["ids"]["refract"].as_str()?.to_owned(),
     })

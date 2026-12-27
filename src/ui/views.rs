@@ -4,6 +4,7 @@ use super::icons::{self, Icon};
 use super::picker::{ColorPicker, PickerInput};
 use super::widgets::*;
 use super::*;
+use ltf_mediabox::dubs::{Dub, Dubs};
 use ltf_mediabox::{catalog, layout, torrents::SortColumn};
 
 /// Name, symbol, and text width of the tabs in Settings.
@@ -145,15 +146,48 @@ fn poster_image(title: &Title, width: f64, height: f64) -> View {
     }
 }
 
+/// Height of the English dub under a cover: a line of text and its bar.
+const DUB_HEIGHT: f64 = 32.0;
+
+/// English dub under a cover, with a bar while it is coming out.
+fn dub_line(dub: Option<&Dub>) -> View {
+    let mut items: Vec<View> = vec![
+        middle_dim(dub.map(Dub::short).unwrap_or_default())
+            .font_size(12.0)
+            .max_lines(1)
+            .into(),
+    ];
+    if let Some(percent) = dub.and_then(Dub::percent) {
+        items.push(dub_bar(percent));
+    }
+    stack_spaced(5.0, items)
+}
+
+fn dub_bar(percent: f64) -> View {
+    ProgressBar::new()
+        .minimum(0.0)
+        .maximum(100.0)
+        .value(percent)
+        .into()
+}
+
 /// Grid of covers. With a visible part, given as scroll position and height of
 /// the page, only the rows around it exist and the others are empty space.
-fn poster_grid(ctx: &Ctx, titles: &[Title], width: f64, visible: Option<(f64, f64)>) -> View {
+/// With `dubs`, each cover also shows the English dub.
+fn poster_grid(
+    ctx: &Ctx,
+    titles: &[Title],
+    width: f64,
+    visible: Option<(f64, f64)>,
+    dubs: Option<&Dubs>,
+) -> View {
     // The last column needs no gap, so the grid ends exactly at the margin.
     let layout = layout::poster_layout(width + POSTER_GAP);
     let card_width = (layout.cell_width - POSTER_GAP).max(100.0);
     let poster_width = (card_width - POSTER_PADDING * 2.0).max(84.0);
     let poster_height = poster_width * 1.46;
-    let row_height = poster_height + 88.0 + POSTER_GAP;
+    let card_height = poster_height + 88.0 + if dubs.is_some() { DUB_HEIGHT } else { 0.0 };
+    let row_height = card_height + POSTER_GAP;
     let rows = titles.len().div_ceil(layout.columns);
     let near = visible.map_or(0..rows, |(offset, height)| {
         layout::rows_near(offset, height, GRID_TOP, row_height, rows)
@@ -170,16 +204,21 @@ fn poster_grid(ctx: &Ctx, titles: &[Title], width: f64, visible: Option<(f64, f6
         let details = std::iter::once(first)
             .chain(title.year.map(|year| year.to_string()))
             .collect::<Vec<_>>();
-        let inner = StackPanel::new().spacing(6.0).children((
+        let mut inner: Vec<View> = vec![
             poster_image(title, poster_width, poster_height),
             TextBlock::new()
                 .text(title.title.clone())
                 .max_lines(2)
                 .height(40.0)
                 .text_wrapping(TextWrapping::Wrap)
-                .text_trimming(TextTrimming::CharacterEllipsis),
-            middle_dim(details.join(" · ")).font_size(12.0),
-        ));
+                .text_trimming(TextTrimming::CharacterEllipsis)
+                .into(),
+            middle_dim(details.join(" · ")).font_size(12.0).into(),
+        ];
+        if let Some(dubs) = dubs {
+            inner.push(dub_line(dubs.of(title).as_ref()));
+        }
+        let inner = stack_spaced(6.0, inner);
         let mut card = Button::new();
         if title.list_status.is_some() {
             // Makes the card draggable, see vendor/windows-reactor.
@@ -191,7 +230,7 @@ fn poster_grid(ctx: &Ctx, titles: &[Title], width: f64, visible: Option<(f64, f6
         KeyedView::new(
             format!("{}-{}", title.kind, title.id),
             card.width(card_width)
-                .height(poster_height + 88.0)
+                .height(card_height)
                 .vertical_content_alignment(VerticalAlignment::Top)
                 .automation_name(title.title.clone())
                 .on_click(ctx.message(Message::SelectMedia(title.clone())))
@@ -314,7 +353,7 @@ impl MediaBox {
                 if !titles.is_empty() {
                     found = true;
                     rows.push(section(name));
-                    rows.push(poster_grid(ctx, &titles, width, None));
+                    rows.push(poster_grid(ctx, &titles, width, None, None));
                 }
             }
             if !found {
@@ -432,7 +471,7 @@ impl MediaBox {
                 let columns = layout::poster_layout(width + POSTER_GAP).columns;
                 let rows = if self.filters.active() > 0 { 5 } else { 2 };
                 let shown = layout::full_row_count(titles.len(), columns, rows);
-                poster_grid(ctx, &titles[..shown], width, None)
+                poster_grid(ctx, &titles[..shown], width, None, None)
             }
             Some(Ok(_)) => dim("No titles available for this selection."),
             Some(Err(error)) => split_row(
@@ -482,6 +521,7 @@ impl MediaBox {
                 titles,
                 self.content_width(),
                 self.visible_part(),
+                None,
             ));
         }
         if let Some(error) = list.and_then(|list| list.error.as_ref()) {
@@ -539,6 +579,31 @@ impl MediaBox {
                             .text_wrapping(TextWrapping::Wrap),
                     )),
             );
+        }
+        if let Some(dub) = self.dubs.of(title) {
+            details.push(
+                Border::new()
+                    .margin(Thickness::new(0.0, 6.0, 0.0, 0.0))
+                    .content(horizontal(
+                        8.0,
+                        vec![
+                            strong("English dub").into(),
+                            middle_dim(dub.long())
+                                .tooltip("From MAL-Dubs and Anime Dub Status")
+                                .into(),
+                        ],
+                    ))
+                    .into(),
+            );
+            if let Some(percent) = dub.percent() {
+                details.push(
+                    Border::new()
+                        .width(260.0)
+                        .horizontal_alignment(HorizontalAlignment::Left)
+                        .content(dub_bar(percent))
+                        .into(),
+                );
+            }
         }
         let hero = Grid::new()
             .columns([GridLength::Pixel(120.0), GridLength::STAR])
@@ -1275,7 +1340,13 @@ impl MediaBox {
             .cloned()
             .collect::<Vec<_>>();
         if !titles.is_empty() {
-            poster_grid(ctx, &titles, self.content_width(), self.visible_part())
+            poster_grid(
+                ctx,
+                &titles,
+                self.content_width(),
+                self.visible_part(),
+                None,
+            )
         } else if self.loading_refract {
             loading("Loading Refract…")
         } else {
@@ -1317,7 +1388,13 @@ impl MediaBox {
             .cloned()
             .collect::<Vec<_>>();
         if !titles.is_empty() {
-            poster_grid(ctx, &titles, self.content_width(), self.visible_part())
+            poster_grid(
+                ctx,
+                &titles,
+                self.content_width(),
+                self.visible_part(),
+                Some(&self.dubs),
+            )
         } else if self.loading_library {
             loading("Loading AniList…")
         } else {

@@ -15,6 +15,13 @@ pub struct Title {
     /// Genre names as listed in `discover::GENRES`.
     #[serde(default)]
     pub genres: Vec<String>,
+    /// MyAnimeList id of an anime.
+    #[serde(default)]
+    pub mal_id: Option<u64>,
+    /// Whether an anime is out, as AniList says it: "FINISHED", "RELEASING",
+    /// "NOT_YET_RELEASED" and so on.
+    #[serde(default)]
+    pub release: Option<String>,
 }
 
 fn s(value: &Value) -> Option<String> {
@@ -43,6 +50,8 @@ pub fn parse_anime(input: &Value) -> Result<Vec<Title>, String> {
                     .flatten()
                     .filter_map(|genre| genre.as_str().map(str::to_owned))
                     .collect(),
+                mal_id: item["idMal"].as_u64(),
+                release: s(&item["status"]),
             })
         })
         .collect())
@@ -65,7 +74,7 @@ pub fn search(query: &str, kind: &str, key: &str) -> Result<Vec<Title>, String> 
     }
     let client = http()?;
     if kind == "Anime" {
-        let body = json!({"query":"query($search:String){Page(perPage:30){media(search:$search,type:ANIME,sort:SEARCH_MATCH){id title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}","variables":{"search":query}});
+        let body = json!({"query":"query($search:String){Page(perPage:30){media(search:$search,type:ANIME,sort:SEARCH_MATCH){id idMal status title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}","variables":{"search":query}});
         let response = client
             .post("https://graphql.anilist.co")
             .json(&body)

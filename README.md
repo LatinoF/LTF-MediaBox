@@ -23,6 +23,7 @@
 
 - **Discover**: popular and searched anime, series, movies and games, with details and torrent results from several providers.
 - **Your lists**: AniList anime and Refract series and movies by status; drag a cover to change it.
+- **English dubs**: which anime have one, and how many episodes are out, on their page and under the covers of your list.
 - **Torbox**: browse, download and delete cloud items, and add magnets, links or torrent files.
 - **Downloads**: several connections per file, a priority queue, and transfers that resume after a restart.
 - **Fluent design**: light and dark themes, accent colors, icon libraries, fonts, and a tray icon.
@@ -51,7 +52,7 @@ This needs Rust with the `x86_64-pc-windows-msvc` target, Visual C++ Build Tools
 
 LTF MediaBox does not host or distribute any content. It only shows results from public sources and works with the accounts you connect. It is not meant to help obtain copyrighted material without permission, and it does not encourage doing so. Download only what you have the right to, and follow the laws of your country and the terms of each service.
 
-This project is not affiliated with Torbox, AniList, TheMovieDB, Refract, Steam or any search provider. It uses the TMDB API but is not endorsed or certified by TMDB.
+This project is not affiliated with Torbox, AniList, TheMovieDB, Refract, Steam or any search provider. It uses the TMDB API but is not endorsed or certified by TMDB. English dub information comes from [MAL-Dubs](https://github.com/MAL-Dubs/MAL-Dubs) and [Anime Dub Status](https://animedubstatus.com).
 
 ## License
 

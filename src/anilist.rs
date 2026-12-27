@@ -7,7 +7,7 @@ pub fn library_query_for_username(username: &str) -> Result<Value, String> {
         return Err("Enter an AniList username".into());
     }
     Ok(
-        json!({"query":"query($userName:String,$chunk:Int){MediaListCollection(userName:$userName,type:ANIME,chunk:$chunk,perChunk:500){hasNextChunk lists{entries{status media{id title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}}}","variables":{"userName":username,"chunk":1}}),
+        json!({"query":"query($userName:String,$chunk:Int){MediaListCollection(userName:$userName,type:ANIME,chunk:$chunk,perChunk:500){hasNextChunk lists{entries{status media{id idMal status title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}}}","variables":{"userName":username,"chunk":1}}),
     )
 }
 
@@ -205,7 +205,7 @@ pub fn library(token: &str) -> Result<Vec<Title>, String> {
         .pointer("/data/Viewer/id")
         .and_then(Value::as_u64)
         .ok_or("Invalid AniList account response")?;
-    let body = json!({"query":"query($userId:Int,$chunk:Int){MediaListCollection(userId:$userId,type:ANIME,chunk:$chunk,perChunk:500){hasNextChunk lists{entries{status media{id title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}}}","variables":{"userId":id,"chunk":1}});
+    let body = json!({"query":"query($userId:Int,$chunk:Int){MediaListCollection(userId:$userId,type:ANIME,chunk:$chunk,perChunk:500){hasNextChunk lists{entries{status media{id idMal status title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}}}","variables":{"userId":id,"chunk":1}});
     load_chunks(body, Some(token))
 }
 
