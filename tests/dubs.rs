@@ -51,7 +51,9 @@ fn dub_of_an_anime_comes_from_the_most_precise_source() {
     assert_eq!(dubs.of(&endless).unwrap().percent(), None);
     let paused = anime("800", None, "Paused", "FINISHED");
     assert_eq!(short(&paused), "Dub paused Ep 4 / 12");
-    assert_eq!(short(&anime("1", Some(1), "Old", "FINISHED")), "Dubbed");
+    let finished = anime("1", Some(1), "Old", "FINISHED");
+    assert_eq!(short(&finished), "Dubbed");
+    assert_eq!(dubs.of(&finished).unwrap().percent(), Some(100.0));
     assert_eq!(
         short(&anime("6", Some(6), "Some", "FINISHED")),
         "Partly dubbed"

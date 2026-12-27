@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.31.1 - 2026-12-27
+- **Type:** patch
+- **Description:** Finished English dubs also show a full bar, and the covers in My AniList no longer show the list status and the year.
+
 ## v1.31.0 - 2026-12-27
 - **Type:** minor
 - **Description:** English dub information for anime, below the description on their page and under the covers in My AniList.

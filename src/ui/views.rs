@@ -146,10 +146,11 @@ fn poster_image(title: &Title, width: f64, height: f64) -> View {
     }
 }
 
-/// Height of the English dub under a cover: a line of text and its bar.
-const DUB_HEIGHT: f64 = 32.0;
+/// Height that the English dub, a line of text and its bar, needs under a
+/// cover beyond the line of details it replaces.
+const DUB_HEIGHT: f64 = 10.0;
 
-/// English dub under a cover, with a bar while it is coming out.
+/// English dub under a cover, with a bar for the part that is out.
 fn dub_line(dub: Option<&Dub>) -> View {
     let mut items: Vec<View> = vec![
         middle_dim(dub.map(Dub::short).unwrap_or_default())
@@ -173,7 +174,7 @@ fn dub_bar(percent: f64) -> View {
 
 /// Grid of covers. With a visible part, given as scroll position and height of
 /// the page, only the rows around it exist and the others are empty space.
-/// With `dubs`, each cover also shows the English dub.
+/// With `dubs`, each cover shows the English dub instead of its details.
 fn poster_grid(
     ctx: &Ctx,
     titles: &[Title],
@@ -213,11 +214,11 @@ fn poster_grid(
                 .text_wrapping(TextWrapping::Wrap)
                 .text_trimming(TextTrimming::CharacterEllipsis)
                 .into(),
-            middle_dim(details.join(" · ")).font_size(12.0).into(),
         ];
-        if let Some(dubs) = dubs {
-            inner.push(dub_line(dubs.of(title).as_ref()));
-        }
+        inner.push(match dubs {
+            Some(dubs) => dub_line(dubs.of(title).as_ref()),
+            None => middle_dim(details.join(" · ")).font_size(12.0).into(),
+        });
         let inner = stack_spaced(6.0, inner);
         let mut card = Button::new();
         if title.list_status.is_some() {

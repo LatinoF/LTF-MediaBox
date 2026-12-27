@@ -88,7 +88,7 @@ impl Dub {
         }
     }
 
-    /// How much of a dub that is coming out is available, in percent.
+    /// How much of the dub is out, in percent, when that is known.
     pub fn percent(&self) -> Option<f64> {
         match self {
             Self::Airing {
@@ -96,6 +96,7 @@ impl Dub {
                 total: Some(total),
                 ..
             } if *total > 0 => Some((*episodes as f64 / *total as f64 * 100.0).min(100.0)),
+            Self::Complete => Some(100.0),
             _ => None,
         }
     }
