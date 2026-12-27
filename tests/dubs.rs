@@ -14,6 +14,7 @@ fn anime(id: &str, mal_id: Option<u64>, title: &str, release: &str) -> Title {
         genres: vec![],
         mal_id,
         release: Some(release.into()),
+        aired: None,
     }
 }
 
@@ -44,11 +45,20 @@ fn dub_of_an_anime_comes_from_the_most_precise_source() {
     let airing = anime("200", Some(2), "Ao Ashi Season 2", "FINISHED");
     assert_eq!(short(&airing), "Dub Ep 10 / 12");
     let dub = dubs.of(&airing).unwrap();
-    assert_eq!(dub.long(), "Episode 10 of 12 · new episodes on Sunday");
+    assert_eq!(dub.long(), "Episode 10 of 12 · Sundays");
     assert!((dub.percent().unwrap() - 83.33).abs() < 0.01);
     let endless = anime("300", Some(3), "One Piece", "RELEASING");
     assert_eq!(short(&endless), "Dub Ep 1165");
     assert_eq!(dubs.of(&endless).unwrap().percent(), None);
+    // A series without an end is compared with the episodes out in Japan.
+    let mut counted = endless.clone();
+    counted.aired = Some(1180);
+    assert_eq!(short(&counted), "Dub Ep 1165 / 1180");
+    let dub = dubs.of(&counted).unwrap();
+    assert_eq!(dub.long(), "Episode 1165 of 1180 so far · Sundays");
+    assert!((dub.percent().unwrap() - 98.7).abs() < 0.1);
+    counted.aired = Some(24);
+    assert_eq!(short(&counted), "Dub Ep 1165");
     let paused = anime("800", None, "Paused", "FINISHED");
     assert_eq!(short(&paused), "Dub paused Ep 4 / 12");
     let finished = anime("1", Some(1), "Old", "FINISHED");
@@ -96,4 +106,19 @@ fn an_unknown_dub_stays_unknown() {
     dubs.update(broken);
     assert!(dubs.is_complete());
     assert_eq!(dubs.of(&known), Some(Dub::Complete));
+}
+
+#[test]
+fn episodes_out_in_japan_come_from_the_next_one() {
+    let answer = json!({"data": {"Page": {"media": [
+        {"id": 21, "idMal": 21, "status": "RELEASING", "episodes": null,
+         "nextAiringEpisode": {"episode": 1181}, "title": {"english": "ONE PIECE"}},
+        {"id": 5, "status": "FINISHED", "episodes": 12, "nextAiringEpisode": null,
+         "title": {"english": "Finished"}},
+        {"id": 6, "status": "RELEASING", "episodes": 12, "nextAiringEpisode": null,
+         "title": {"english": "Unknown"}}
+    ]}}});
+    let titles = ltf_mediabox::catalog::parse_anime(&answer).unwrap();
+    let aired = titles.iter().map(|title| title.aired).collect::<Vec<_>>();
+    assert_eq!(aired, [Some(1180), Some(12), None]);
 }

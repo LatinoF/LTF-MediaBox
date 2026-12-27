@@ -114,6 +114,7 @@ pub fn parse_entry(item: &Value) -> Option<Entry> {
             genres: Vec::new(),
             mal_id: None,
             release: None,
+            aired: None,
         },
         refract_id: item["ids"]["refract"].as_str()?.to_owned(),
     })

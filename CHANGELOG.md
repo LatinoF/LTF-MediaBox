@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.31.2 - 2026-12-27
+- **Type:** patch
+- **Description:** Dubs of ongoing series without a known total, such as One Piece, also show their bar, compared with the episodes out in Japan so far.
+- **Notes:** The day of new dub episodes is no longer cut off on the page of an anime.
+
 ## v1.31.1 - 2026-12-27
 - **Type:** patch
 - **Description:** Finished English dubs also show a full bar, and the covers in My AniList no longer show the list status and the year.

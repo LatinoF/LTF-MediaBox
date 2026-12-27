@@ -22,6 +22,9 @@ pub struct Title {
     /// "NOT_YET_RELEASED" and so on.
     #[serde(default)]
     pub release: Option<String>,
+    /// Episodes of an anime that are out in Japan, when known.
+    #[serde(default)]
+    pub aired: Option<u64>,
 }
 
 fn s(value: &Value) -> Option<String> {
@@ -52,6 +55,11 @@ pub fn parse_anime(input: &Value) -> Result<Vec<Title>, String> {
                     .collect(),
                 mal_id: item["idMal"].as_u64(),
                 release: s(&item["status"]),
+                aired: match item["nextAiringEpisode"]["episode"].as_u64() {
+                    Some(next) => next.checked_sub(1),
+                    None if item["status"] == "FINISHED" => item["episodes"].as_u64(),
+                    None => None,
+                },
             })
         })
         .collect())
@@ -74,7 +82,7 @@ pub fn search(query: &str, kind: &str, key: &str) -> Result<Vec<Title>, String> 
     }
     let client = http()?;
     if kind == "Anime" {
-        let body = json!({"query":"query($search:String){Page(perPage:30){media(search:$search,type:ANIME,sort:SEARCH_MATCH){id idMal status title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}","variables":{"search":query}});
+        let body = json!({"query":"query($search:String){Page(perPage:30){media(search:$search,type:ANIME,sort:SEARCH_MATCH){id idMal status episodes nextAiringEpisode{episode} title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}","variables":{"search":query}});
         let response = client
             .post("https://graphql.anilist.co")
             .json(&body)

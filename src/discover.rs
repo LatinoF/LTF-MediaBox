@@ -88,6 +88,7 @@ pub fn parse_tmdb_titles(value: &Value, kind: &str) -> Result<Vec<Title>, String
                 genres: genre_names(kind, &item["genre_ids"]),
                 mal_id: None,
                 release: None,
+                aired: None,
                 poster: item["poster_path"].as_str().map(|s| {
                     format!(
                         "https://image.tmdb.org{}{}",
@@ -248,7 +249,7 @@ pub fn anime_query(filters: &Filters, page: u64) -> Value {
         variables["year"] = json!(year);
     }
     let query = format!(
-        "query($genre:String,$year:Int){{Page(page:{page},perPage:50){{pageInfo{{hasNextPage}} media(type:ANIME,sort:TRENDING_DESC,isAdult:false,genre:$genre,seasonYear:$year){{id idMal status title{{english romaji}} coverImage{{large}} description(asHtml:false) startDate{{year}} genres}}}}}}"
+        "query($genre:String,$year:Int){{Page(page:{page},perPage:50){{pageInfo{{hasNextPage}} media(type:ANIME,sort:TRENDING_DESC,isAdult:false,genre:$genre,seasonYear:$year){{id idMal status episodes nextAiringEpisode{{episode}} title{{english romaji}} coverImage{{large}} description(asHtml:false) startDate{{year}} genres}}}}}}"
     );
     json!({"query":query,"variables":variables})
 }
@@ -392,6 +393,7 @@ pub fn parse_steam_games(value: &Value) -> Result<Vec<Title>, String> {
                 genres: genre_names("Game", &item["tagids"]),
                 mal_id: None,
                 release: None,
+                aired: None,
             })
         })
         .collect())

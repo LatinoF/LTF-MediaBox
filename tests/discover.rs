@@ -51,6 +51,7 @@ fn live_search_shows_fast_catalog_results_before_slow_catalog_finishes() {
                 genres: vec![],
                 mal_id: None,
                 release: None,
+                aired: None,
             }]),
             "Movie" => {
                 wait.lock()
@@ -68,6 +69,7 @@ fn live_search_shows_fast_catalog_results_before_slow_catalog_finishes() {
                     genres: vec![],
                     mal_id: None,
                     release: None,
+                    aired: None,
                 }])
             }
             _ => Err("offline".into()),
@@ -101,6 +103,7 @@ fn title(kind: &str, year: u64, genres: &[&str]) -> ltf_mediabox::catalog::Title
         genres: genres.iter().map(|genre| (*genre).to_owned()).collect(),
         mal_id: None,
         release: None,
+        aired: None,
     }
 }
 

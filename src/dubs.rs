@@ -17,6 +17,9 @@ pub enum Dub {
     Airing {
         episodes: Option<u64>,
         total: Option<u64>,
+        /// The total only counts the episodes out in Japan so far, because
+        /// the series has no known end.
+        ongoing: bool,
         paused: bool,
         day: String,
     },
@@ -63,20 +66,24 @@ impl Dub {
             Self::Airing {
                 episodes,
                 total,
+                ongoing,
                 paused,
                 day,
             } => {
                 let count = match (episodes, total) {
+                    (Some(episodes), Some(total)) if *ongoing => {
+                        format!("Episode {episodes} of {total} so far")
+                    }
                     (Some(episodes), Some(total)) => format!("Episode {episodes} of {total}"),
                     (Some(episodes), None) => format!("Episode {episodes}"),
                     _ => "Airing".into(),
                 };
                 if *paused {
                     format!("{count} · paused")
-                } else if day.is_empty() || (episodes.is_some() && episodes >= total) {
+                } else if day.is_empty() || (!ongoing && episodes.is_some() && episodes >= total) {
                     count
                 } else {
-                    format!("{count} · new episodes on {day}")
+                    format!("{count} · {day}s")
                 }
             }
             Self::Announced(Some(date)) => format!("Starts on {date}"),
@@ -169,6 +176,7 @@ fn parse_schedule(value: &Value) -> Option<Schedule> {
             let dub = Dub::Airing {
                 episodes: show["dubbedEpisodes"].as_u64(),
                 total: show["totalEpisodes"].as_u64().filter(|total| *total > 0),
+                ongoing: false,
                 paused: show["suspended"].as_bool().unwrap_or(false),
                 day: day.clone(),
             };
@@ -230,7 +238,7 @@ impl Dubs {
                 .or_else(|| schedule.by_mal.get(&title.mal_id?))
                 .or_else(|| schedule.announced.get(&plain(&title.title)));
             if let Some(dub) = found {
-                return Some(dub.clone());
+                return Some(with_total(dub.clone(), title.aired));
             }
         }
         let (list, id) = (self.list.as_ref()?, title.mal_id?);
@@ -247,6 +255,23 @@ impl Dubs {
             }
         })
     }
+}
+
+/// Compare a dub without a known total with the episodes out in Japan. Fewer
+/// of them than dubbed ones means that the two are counted differently.
+fn with_total(mut dub: Dub, aired: Option<u64>) -> Dub {
+    if let Dub::Airing {
+        episodes: Some(episodes),
+        total: total @ None,
+        ongoing,
+        ..
+    } = &mut dub
+        && let Some(aired) = aired.filter(|aired| aired >= episodes)
+    {
+        *total = Some(aired);
+        *ongoing = true;
+    }
+    dub
 }
 
 /// Load what both sources know now.
