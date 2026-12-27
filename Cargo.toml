@@ -1,6 +1,6 @@
 [package]
 name = "ltf-mediabox"
-version = "1.30.4"
+version = "1.30.5"
 edition = "2024"
 
 [[bin]]

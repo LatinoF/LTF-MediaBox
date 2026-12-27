@@ -64,6 +64,7 @@ fn equivalent_torrents_keep_every_provider_and_known_size() {
         source: source.into(),
         estimate: None,
         links: vec![],
+        other_names: vec![],
         alternate_sources: vec![],
         detail_url: None,
     };
@@ -127,6 +128,7 @@ fn torrent_size_sort_can_reverse_without_changing_results() {
             source: "A".into(),
             estimate: None,
             links: vec![],
+            other_names: vec![],
             alternate_sources: vec![],
             detail_url: None,
         },
@@ -137,6 +139,7 @@ fn torrent_size_sort_can_reverse_without_changing_results() {
             source: "B".into(),
             estimate: None,
             links: vec![],
+            other_names: vec![],
             alternate_sources: vec![],
             detail_url: None,
         },
@@ -190,6 +193,7 @@ fn provider_failures_do_not_hide_successful_results() {
                 source: "Nyaa".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: None,
             }]),
@@ -539,6 +543,7 @@ fn merged_results_keep_every_page_and_other_languages_go() {
         detail_url: url.map(str::to_owned),
         estimate: None,
         links: vec![],
+        other_names: vec![],
     };
     let merged = merge_outcomes(vec![
         SourceOutcome {
@@ -588,6 +593,7 @@ fn shortened_names_are_completed_from_another_provider_or_the_magnet() {
         source: source.into(),
         estimate: None,
         links: vec![],
+        other_names: vec![],
         alternate_sources: vec![],
         detail_url: None,
     };
@@ -695,6 +701,10 @@ fn unrelated_anime_are_left_out() {
         "[Judas] Magi - The Labyrinth of Magic (Seasons 1-2) [BD 1080p]",
         "[HorribleSubs] Magi - 01 [720p].mkv",
         "Magi.S01.1080p.BluRay.x265",
+        "Magi - Collection_ (BD, 720p)_(10bit_SmoodFlamez)",
+        "(project-gxs)_Magi_-_Batch_(10bit_720p)",
+        "Magi BDrip 720p",
+        "[Animeout] Magi Latest Episode 2 [720p miniHD 90MB]",
     ] {
         assert!(is_relevant_anime(kept, &magi), "{kept}");
     }
@@ -760,6 +770,7 @@ fn a_magnet_without_a_name_gets_the_one_of_the_release() {
             source: "Nyaa".into(),
             estimate: None,
             links: vec![],
+            other_names: vec![],
             alternate_sources: vec![],
             detail_url: None,
         }]),
@@ -795,4 +806,42 @@ fn cloud_items_named_by_their_hash_take_the_name_of_their_files() {
     assert_eq!(name("Own name", single), "Own name");
     // Nothing better is known before the files are.
     assert_eq!(name(hash, serde_json::json!([])), hash);
+}
+
+#[test]
+fn the_name_that_tells_most_is_shown_whichever_source_answers_first() {
+    use ltf_mediabox::torrents::{
+        SourceOutcome, Tag, Tags, Torrent, TorrentFilter, merge_outcomes,
+    };
+    let short = "[sam] Magi The Labyrinth of Magic [BD 1080p FLAC]";
+    let full =
+        "[sam] Magi Season 1: The Labyrinth of Magic (BD 1080p HEVC x265 10-bit FLAC) [Dual-Audio]";
+    let outcome = |source: &str, name: &str| SourceOutcome {
+        id: source.to_lowercase(),
+        result: Ok(vec![Torrent {
+            name: name.into(),
+            magnet: "magnet:?xt=urn:btih:199bc42fdccd8e65de42ed1d14f17c43275ff9f3".into(),
+            size: 1,
+            source: source.into(),
+            estimate: None,
+            links: vec![],
+            other_names: vec![],
+            alternate_sources: vec![],
+            detail_url: None,
+        }]),
+    };
+    let lime = outcome("LimeTorrents", short);
+    let nyaa = outcome("Nyaa", full);
+    let mut tags = Tags::default();
+    tags.toggle(Tag::Dual);
+    let dual = TorrentFilter {
+        text: "labyrinth".into(),
+        tags,
+    };
+    for order in [vec![lime.clone(), nyaa.clone()], vec![nyaa, lime]] {
+        let merged = merge_outcomes(order);
+        assert_eq!(merged.results.len(), 1);
+        assert_eq!(merged.results[0].name, full);
+        assert!(dual.matches(&merged.results[0].all_names()));
+    }
 }

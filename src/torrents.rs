@@ -13,6 +13,46 @@ pub struct Torrent {
     pub estimate: Option<(u64, u32)>,
     /// Page of the release on each source that has one: source and address.
     pub links: Vec<(String, String)>,
+    /// Names of the same torrent on other sources. They may tell more, such
+    /// as its languages, so filters read them too.
+    pub other_names: Vec<String>,
+}
+
+impl Torrent {
+    /// Every known name of the torrent, for filters.
+    pub fn all_names(&self) -> String {
+        if shortened(&self.name).is_some() {
+            return self.name.clone();
+        }
+        std::iter::once(&self.name)
+            .chain(
+                self.other_names
+                    .iter()
+                    .filter(|name| shortened(name).is_none()),
+            )
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+
+    /// Take over the name another source gives this torrent: the one that
+    /// tells most is shown, whichever source answered first.
+    fn add_name(&mut self, name: String, source: &str) {
+        if name == self.name || self.other_names.contains(&name) {
+            return;
+        }
+        let told = |name: &str| Tags::of(name).0.count_ones();
+        let better = shortened(&name).is_none()
+            && (completes(&self.name, &name)
+                || told(&name) > told(&self.name)
+                || (told(&name) == told(&self.name) && source == "Nyaa"));
+        if better {
+            let old = std::mem::replace(&mut self.name, name);
+            self.other_names.push(old);
+        } else {
+            self.other_names.push(name);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -115,9 +155,7 @@ pub fn merge_outcomes(outcomes: Vec<SourceOutcome>) -> SearchBatch {
                         .map(|url| (item.source.clone(), url));
                     if let Some(&index) = seen.get(&key) {
                         let existing = &mut results[index];
-                        if completes(&existing.name, &item.name) {
-                            existing.name.clone_from(&item.name);
-                        }
+                        existing.add_name(item.name, &item.source);
                         // Every source keeps its page, whichever answered first.
                         if let Some(link) = link
                             && !existing.links.iter().any(|(source, _)| *source == link.0)
@@ -477,6 +515,7 @@ pub fn parse_animetosho(value: &Value) -> Result<Vec<Torrent>, String> {
                 source: "AnimeTosho".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: item["link"].as_str().map(str::to_owned),
             })
@@ -524,6 +563,7 @@ pub fn parse_yts(value: &Value) -> Result<Vec<Torrent>, String> {
                 source: "YTS".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: movie["url"].as_str().map(str::to_owned),
             });
@@ -561,6 +601,7 @@ pub fn parse_eztv(value: &Value) -> Result<Vec<Torrent>, String> {
                 source: "EZTV".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: v["id"]
                     .as_u64()
@@ -617,6 +658,7 @@ pub fn parse_subsplease(value: &Value) -> Result<Vec<Torrent>, String> {
                 source: "SubsPlease".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: v["page"]
                     .as_str()
@@ -669,6 +711,7 @@ pub fn parse_nyaa(xml: &str) -> Result<Vec<Torrent>, String> {
                 source: "Nyaa".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: Some(field("guid").to_owned()).filter(|s| !s.is_empty()),
             })
@@ -707,6 +750,7 @@ pub fn parse_fitgirl(xml: &str) -> Result<Vec<Torrent>, String> {
                 source: "FitGirl".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: item
                     .children()
@@ -756,6 +800,7 @@ pub fn parse_apibay(value: &Value) -> Result<Vec<Torrent>, String> {
                 source: "TPB".into(),
                 estimate: None,
                 links: vec![],
+                other_names: vec![],
                 alternate_sources: vec![],
                 detail_url: v["id"]
                     .as_str()
@@ -1073,14 +1118,45 @@ fn plain_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Words that follow the title in a release name.
+const DETAILS: [&str; 26] = [
+    "season",
+    "seasons",
+    "episode",
+    "episodes",
+    "ep",
+    "latest",
+    "complete",
+    "collection",
+    "batch",
+    "series",
+    "tv",
+    "ova",
+    "ovas",
+    "bd",
+    "bdrip",
+    "bdremux",
+    "bluray",
+    "blu",
+    "dvd",
+    "dvdrip",
+    "web",
+    "webrip",
+    "dual",
+    "multi",
+    "uncensored",
+    "remux",
+];
+
 /// The words of a release name up to its season, episode, year or details.
 fn release_title(name: &str) -> Vec<String> {
     let mut rest = name.trim_start();
-    while let Some((_, after)) = rest
-        .strip_prefix('[')
-        .and_then(|inside| inside.split_once(']'))
+    // Groups come first, in any kind of brackets.
+    while let Some((_, after)) = [('[', ']'), ('(', ')'), ('【', '】')]
+        .into_iter()
+        .find_map(|(open, close)| rest.strip_prefix(open)?.split_once(close))
     {
-        rest = after.trim_start();
+        rest = after.trim_start_matches([' ', '_', '-', '.']);
     }
     let rest = rest.split(['[', '(']).next().unwrap_or(rest);
     let words = plain_words(rest);
@@ -1092,7 +1168,7 @@ fn release_title(name: &str) -> Vec<String> {
             let numbered = word
                 .trim_start_matches(['s', 'e'])
                 .starts_with(|character: char| character.is_ascii_digit());
-            numbered || matches!(word.as_str(), "season" | "complete" | "batch")
+            numbered || DETAILS.contains(&word.as_str())
         })
         .map_or(words.len(), |at| at + 1);
     words[..end].to_vec()

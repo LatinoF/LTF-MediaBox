@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.30.5 - 2026-12-27
+- **Type:** patch
+- **Description:** Torrents found on several sites show their most complete name, and the filters check all of their names.
+- **Notes:** Filters such as Dual Audio no longer hide releases whose shown name left it out. Anime releases with shorter names, such as "Magi BDrip 720p", are found again.
+
 ## v1.30.4 - 2026-12-27
 - **Type:** patch
 - **Description:** Anime searches no longer show unrelated torrents, Torbox items show a readable name instead of a code, and status messages go away after a few seconds.

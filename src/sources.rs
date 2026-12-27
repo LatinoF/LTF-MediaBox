@@ -113,6 +113,7 @@ fn torrent(
         source: source.into(),
         estimate: None,
         links: vec![],
+        other_names: vec![],
         alternate_sources: vec![],
         detail_url: detail,
     })

@@ -3886,8 +3886,8 @@ impl MediaBox {
         let excluded = &self.preferences.excluded_words;
         self.torrents
             .iter()
-            .filter(|torrent| filter.matches(&torrent.name))
-            .filter(|torrent| !torrents::has_excluded_word(&torrent.name, excluded))
+            .filter(|torrent| filter.matches(&torrent.all_names()))
+            .filter(|torrent| !torrents::has_excluded_word(&torrent.all_names(), excluded))
             .filter(|torrent| !cached_only || self.is_cached(&torrent.magnet) == Some(true))
             .collect()
     }

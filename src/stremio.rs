@@ -363,6 +363,7 @@ pub fn parse_streams(
                 detail_url: None,
                 estimate,
                 links: vec![],
+                other_names: vec![],
             })
         })
         .collect()
