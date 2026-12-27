@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.32.0 - 2026-12-27
+- **Type:** minor
+- **Description:** New Recently dubbed anime section in Discover, with the anime whose English dub was finished lately, the latest first.
+- **Notes:** Explore opens the full list, and the genre and year filters work there too. The list comes from Kenny_Stryker on MyAnimeList.
+
 ## v1.31.2 - 2026-12-27
 - **Type:** patch
 - **Description:** Dubs of ongoing series without a known total, such as One Piece, also show their bar, compared with the episodes out in Japan so far.

@@ -39,8 +39,9 @@ const REFRACT_TABS: [(&str, Icon, f64); 7] = [
     (ALL_TITLES, Icon::List, 17.0),
 ];
 /// Catalog kind and the name of its list of popular titles.
-const POPULAR: [(&str, &str); 4] = [
+pub(super) const POPULAR: [(&str, &str); 5] = [
     ("Anime", "Popular anime"),
+    (discover::DUBBED, "Recently dubbed anime"),
     ("Series", "Popular series"),
     ("Movie", "Popular movies"),
     ("Game", "Popular games"),

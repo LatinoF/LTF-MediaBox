@@ -1762,6 +1762,23 @@ impl Component for MediaBox {
                 if !dubs.is_complete() {
                     self.dubs_after = std::time::Instant::now() + DUBS_RETRY;
                 }
+                // Finished dubs change as often as the rest. The list being
+                // looked at stays as it is.
+                if self.dubs.is_complete() && self.explore != Some(discover::DUBBED) {
+                    self.explore_lists.remove(discover::DUBBED);
+                    let generation = self.popular_generation;
+                    let filters = self.filters.clone();
+                    if filters.includes_kind(discover::DUBBED) {
+                        ctx.spawn_background(move |_| {
+                            let kind = discover::DUBBED;
+                            Message::PopularDone(
+                                generation,
+                                kind,
+                                discover::popular(kind, &filters, "", 1),
+                            )
+                        });
+                    }
+                }
                 self.dubs.update(dubs);
             }
             Message::CloudChecked(revision, result) => {
@@ -1800,6 +1817,8 @@ impl Component for MediaBox {
                         }
                         self.fill_explore(ctx);
                     }
+                    // A list that could not be renewed keeps its titles.
+                    Err(_) if matches!(self.popular.get(kind), Some(Ok(_))) => {}
                     Err(error) => {
                         self.popular.insert(kind, Err(error));
                     }
@@ -3572,7 +3591,7 @@ fn load_popular(
     filters: discover::Filters,
     tmdb_key: &str,
 ) {
-    for (kind, _) in discover::KINDS {
+    for (kind, _) in views::POPULAR {
         if !filters.includes_kind(kind)
             || (matches!(kind, "Series" | "Movie") && tmdb_key.trim().is_empty())
         {

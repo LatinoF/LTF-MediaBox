@@ -122,3 +122,26 @@ fn episodes_out_in_japan_come_from_the_next_one() {
     let aired = titles.iter().map(|title| title.aired).collect::<Vec<_>>();
     assert_eq!(aired, [Some(1180), Some(12), None]);
 }
+
+#[test]
+fn finished_dubs_are_read_from_the_latest_to_the_oldest() {
+    let item = |id: u64| {
+        format!(
+            "<li><a href=\"https://myanimelist.net/anime/{id}/Name\" rel=\"nofollow\">Name</a> (Netflix)<br />\n"
+        )
+    };
+    let page = format!(
+        "<b>Currently Streaming</b><ul>{}</ul><b>Finished SimulDubbed Anime - 0</b><ul></ul>\
+         <b>Finished SimulDubbed Anime 2026 - 3</b><ul>{}{}{}</ul>\
+         <b>Finished SimulDubbed Anime 2025 - 2</b><ul>{}{}</ul><p>Comment<li>{}",
+        item(9),
+        item(1),
+        item(2),
+        item(3),
+        item(4),
+        item(2),
+        item(8)
+    );
+    assert_eq!(ltf_mediabox::dubs::parse_finished(&page), [3, 2, 1, 4]);
+    assert!(ltf_mediabox::dubs::parse_finished("<html></html>").is_empty());
+}

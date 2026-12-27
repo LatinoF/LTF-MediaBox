@@ -117,6 +117,9 @@ pub const KINDS: [(&str, &str); 4] = [
     ("Game", "Games"),
 ];
 
+/// Anime whose English dub was finished lately, a list of its own.
+pub const DUBBED: &str = "Dubbed";
+
 pub struct Genre {
     pub name: &'static str,
     /// Whether AniList has a genre with this name.
@@ -207,6 +210,7 @@ impl Filters {
 
     /// Whether this kind can have results at all with these filters.
     pub fn includes_kind(&self, kind: &str) -> bool {
+        let kind = if kind == DUBBED { "Anime" } else { kind };
         self.kind
             .and_then(|index| KINDS.get(index))
             .is_none_or(|(wanted, _)| *wanted == kind)
@@ -268,8 +272,41 @@ pub fn popular(kind: &str, filters: &Filters, key: &str, page: u64) -> Result<Pa
     match kind {
         "Anime" => popular_anime(filters, page),
         "Game" => popular_games(filters, page),
+        DUBBED => dubbed_anime(filters, page),
         _ => popular_tmdb(kind, filters, key, page),
     }
+}
+
+/// Anime by the time their English dub was finished, the latest first.
+fn dubbed_anime(filters: &Filters, page: u64) -> Result<Page, String> {
+    /// Most entries that AniList returns at once.
+    const PART: usize = 50;
+    let ids = crate::dubs::finished()?;
+    // Only a part of the anime matches a filter, so more are looked at.
+    let filtered = filters.genre.is_some() || filters.year.is_some();
+    let parts = if filtered { 4 } else { 1 };
+    let start = (page as usize - 1).saturating_mul(parts * PART);
+    let end = start.saturating_add(parts * PART).min(ids.len());
+    let mut titles = Vec::new();
+    let client = catalog::http()?;
+    for wanted in ids.get(start..end).unwrap_or_default().chunks(PART) {
+        let response: Value = client
+            .post("https://graphql.anilist.co")
+            .json(&json!({"query":"query($ids:[Int]){Page(perPage:50){media(idMal_in:$ids,type:ANIME,isAdult:false){id idMal status episodes nextAiringEpisode{episode} title{english romaji} coverImage{large} description(asHtml:false) startDate{year} genres}}}","variables":{"ids":wanted}}))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|_| "AniList is unavailable")?
+            .json()
+            .map_err(|_| "Invalid AniList response")?;
+        let mut found = catalog::parse_anime(&response)?;
+        found.retain(|title| filters.matches(title));
+        found.sort_by_key(|title| wanted.iter().position(|id| Some(*id) == title.mal_id));
+        titles.extend(found);
+    }
+    Ok(Page {
+        titles,
+        more: end < ids.len(),
+    })
 }
 
 fn popular_anime(filters: &Filters, page: u64) -> Result<Page, String> {

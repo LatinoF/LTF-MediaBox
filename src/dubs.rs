@@ -292,3 +292,59 @@ pub fn load() -> Dubs {
         get(AIRING).as_ref(),
     )
 }
+
+/// Kenny_Stryker's list of dubs on MyAnimeList. Finished dubs are added at
+/// the end of the list of the year.
+const FINISHED: &str = "https://myanimelist.net/forum/?topicid=1692966";
+
+/// MyAnimeList ids of the finished dubs in the post, the latest first. The
+/// current year comes before the past ones and starts empty in January.
+pub fn parse_finished(page: &str) -> Vec<u64> {
+    let mut seen = HashSet::new();
+    page.split("<b>Finished SimulDubbed Anime")
+        .skip(1)
+        .flat_map(|section| {
+            // Comments follow the last list.
+            let list = section.split("</ul>").next().unwrap_or_default();
+            let mut ids = list
+                .split("<li>")
+                .skip(1)
+                .filter_map(|item| {
+                    let (_, link) = item.split_once("myanimelist.net/anime/")?;
+                    let end = link.find(|c: char| !c.is_ascii_digit())?;
+                    link[..end].parse::<u64>().ok()
+                })
+                .collect::<Vec<_>>();
+            ids.reverse();
+            ids
+        })
+        .filter(|id| seen.insert(*id))
+        .collect()
+}
+
+/// Finished dubs, the latest first. The list is kept for a while, because
+/// its parts are asked for one after the other.
+pub fn finished() -> Result<Vec<u64>, String> {
+    static KEPT: std::sync::Mutex<Option<(std::time::Instant, Vec<u64>)>> =
+        std::sync::Mutex::new(None);
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((since, ids)) = &*kept
+        && since.elapsed() < std::time::Duration::from_secs(30 * 60)
+    {
+        return Ok(ids.clone());
+    }
+    let ids = crate::catalog::http()?
+        .get(FINISHED)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(reqwest::blocking::Response::text)
+        .map(|page| parse_finished(&page))
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Err("The list of finished dubs is unavailable".into());
+    }
+    *kept = Some((std::time::Instant::now(), ids.clone()));
+    Ok(ids)
+}
