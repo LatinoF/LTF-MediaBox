@@ -245,6 +245,10 @@ impl Dubs {
         Some(if list.partial.contains(&id) {
             Dub::Partial
         } else if !list.dubbed.contains(&id) {
+            // Before an anime is out, nobody can tell.
+            if title.release.as_deref() == Some("NOT_YET_RELEASED") {
+                return None;
+            }
             Dub::Missing
         } else {
             // The list also has dubs that are only announced.

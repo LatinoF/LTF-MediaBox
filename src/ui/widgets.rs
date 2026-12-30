@@ -678,10 +678,15 @@ pub fn split_row(left: View, right: View) -> View {
         .children((cell(0, left), cell(1, right)))
 }
 
+/// Number of cards side by side in `columns`.
+pub fn column_count(width: f64, most: usize) -> usize {
+    const NARROWEST: f64 = 290.0;
+    ((width / NARROWEST) as usize).clamp(1, most)
+}
+
 /// Cards side by side in up to `most` columns, as many as there is room for.
 pub fn columns(width: f64, most: usize, items: Vec<View>) -> View {
-    const NARROWEST: f64 = 290.0;
-    let count = ((width / NARROWEST) as usize).clamp(1, most);
+    let count = column_count(width, most);
     if count == 1 {
         return stack(items);
     }

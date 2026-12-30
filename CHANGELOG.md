@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.33.0 - 2026-12-30
+- **Type:** minor
+- **Description:** The page of an anime shows its other seasons, movies and specials, with their year, episodes, English dub and status in your list.
+- **Notes:** Long series show the seasons around the open one, and Show all shows the rest. Anime that are not out yet no longer say "No dub".
+
 ## v1.32.0 - 2026-12-27
 - **Type:** minor
 - **Description:** New Recently dubbed anime section in Discover, with the anime whose English dub was finished lately, the latest first.

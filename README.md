@@ -24,6 +24,7 @@
 - **Discover**: popular and searched anime, series, movies and games, with details and torrent results from several providers.
 - **Your lists**: AniList anime and Refract series and movies by status; drag a cover to change it.
 - **English dubs**: which anime have one, and how many episodes are out, on their page and under the covers of your list, and the latest finished dubs in Discover.
+- **Seasons**: the page of an anime shows its other seasons, movies and specials, with their status in your list.
 - **Torbox**: browse, download and delete cloud items, and add magnets, links or torrent files.
 - **Downloads**: several connections per file, a priority queue, and transfers that resume after a restart.
 - **Fluent design**: light and dark themes, accent colors, icon libraries, fonts, and a tray icon.

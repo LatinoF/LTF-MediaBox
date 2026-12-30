@@ -15,6 +15,7 @@ pub mod migrate;
 pub mod queue;
 pub mod refract;
 pub mod seadex;
+pub mod seasons;
 pub mod segments;
 pub mod selection;
 pub mod settings;

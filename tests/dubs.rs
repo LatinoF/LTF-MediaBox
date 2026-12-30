@@ -94,6 +94,10 @@ fn an_unknown_dub_stays_unknown() {
     let mut dubs = dubs();
     // Without a MyAnimeList id the list says nothing about it.
     assert_eq!(dubs.of(&anime("9", None, "Other", "FINISHED")), None);
+    assert_eq!(
+        dubs.of(&anime("9", Some(9), "Other", "NOT_YET_RELEASED")),
+        None
+    );
     let mut series = anime("1", Some(1), "Old", "FINISHED");
     series.kind = "Series".into();
     assert_eq!(dubs.of(&series), None);

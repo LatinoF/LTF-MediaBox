@@ -1,3 +1,4 @@
+use ltf_mediabox::seasons::Season;
 use ltf_mediabox::{
     anilist,
     catalog::{self, Title},
@@ -258,6 +259,11 @@ pub struct CloudTarget {
 #[derive(Default)]
 struct PageMessages(std::collections::BTreeMap<&'static str, String>);
 
+/// Parts of a series and when they were loaded.
+type Series = (std::time::Instant, std::rc::Rc<Vec<Season>>);
+/// New seasons are rare, but the app may stay open for days.
+const SEASONS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
 /// The sources of English dubs change a few times a day.
 const DUBS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3 * 60 * 60);
 const DUBS_RETRY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -479,6 +485,8 @@ pub enum Message {
     CloudTick,
     LiveTick,
     DubsDone(ltf_mediabox::dubs::Dubs),
+    SeasonsDone(Vec<Season>),
+    ShowAllSeasons(bool),
     CloudChecked(u64, Result<torbox::CloudCheck, String>),
     Query(String),
     SearchDue(u64, String),
@@ -665,6 +673,10 @@ pub struct MediaBox {
     /// English dubs of anime, and when to look at them again.
     dubs: ltf_mediabox::dubs::Dubs,
     dubs_after: std::time::Instant,
+    /// Series of the anime opened so far, by the id of each of their parts.
+    seasons: std::collections::HashMap<String, Series>,
+    /// Whether long series are shown completely.
+    all_seasons: bool,
     library_filter: &'static str,
     /// Status tab under the anime being dragged.
     drag_tab: Option<&'static str>,
@@ -1001,6 +1013,8 @@ impl Component for MediaBox {
             my_titles: vec![],
             dubs: Default::default(),
             dubs_after: std::time::Instant::now(),
+            seasons: Default::default(),
+            all_seasons: false,
             library_filter: "CURRENT",
             drag_tab: None,
             pending_status: Default::default(),
@@ -1758,6 +1772,13 @@ impl Component for MediaBox {
                     Message::CloudChecked(revision, torbox::check(&key, with_queues))
                 });
             }
+            Message::SeasonsDone(seasons) => {
+                let series = (std::time::Instant::now(), std::rc::Rc::new(seasons));
+                for season in series.1.iter() {
+                    self.seasons.insert(season.title.id.clone(), series.clone());
+                }
+            }
+            Message::ShowAllSeasons(all) => self.all_seasons = all,
             Message::DubsDone(dubs) => {
                 if !dubs.is_complete() {
                     self.dubs_after = std::time::Instant::now() + DUBS_RETRY;
@@ -1944,6 +1965,18 @@ impl Component for MediaBox {
                 // The title page shows whether the title is in a library.
                 if title.kind == "Anime" && !self.library_loaded && !self.loading_library {
                     self.request_library(ctx);
+                }
+                if title.kind == "Anime"
+                    && self
+                        .seasons
+                        .get(&title.id)
+                        .is_none_or(|(since, _)| since.elapsed() > SEASONS_INTERVAL)
+                {
+                    let id = title.id.clone();
+                    ctx.spawn_background(move |_| {
+                        ltf_mediabox::seasons::load(&id)
+                            .map_or(Message::Nothing, Message::SeasonsDone)
+                    });
                 }
                 if matches!(title.kind.as_str(), "Series" | "Movie")
                     && !self.refract_key.trim().is_empty()

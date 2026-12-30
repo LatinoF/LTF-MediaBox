@@ -5,6 +5,7 @@ use super::picker::{ColorPicker, PickerInput};
 use super::widgets::*;
 use super::*;
 use ltf_mediabox::dubs::{Dub, Dubs};
+use ltf_mediabox::seasons::Season;
 use ltf_mediabox::{catalog, layout, torrents::SortColumn};
 
 /// Name, symbol, and text width of the tabs in Settings.
@@ -629,7 +630,7 @@ impl MediaBox {
             },
             Message::OpenTitlePage(title.clone()),
         );
-        stack(vec![
+        let rows = [
             split_row(
                 Border::new()
                     .horizontal_alignment(HorizontalAlignment::Left)
@@ -644,13 +645,131 @@ impl MediaBox {
                 },
             ),
             card(hero),
+        ];
+        let torrents = stack(vec![
             split_row(
                 section("Torrents"),
                 middle_dim(self.status.clone()).max_lines(1).into(),
             ),
             self.torrent_toolbar(ctx),
             self.torrent_table(ctx),
-        ])
+        ]);
+        // Seasons arrive later; the search field below must stay the same one.
+        let mut rows = rows
+            .into_iter()
+            .zip(["bar", "details"])
+            .map(|(row, key)| KeyedView::new(key, row))
+            .collect::<Vec<_>>();
+        if let Some(seasons) = self.seasons_section(ctx, title) {
+            rows.push(KeyedView::new("seasons", seasons));
+        }
+        rows.push(KeyedView::new("torrents", torrents));
+        StackPanel::new().spacing(10.0).keyed_children(rows)
+    }
+
+    /// The other seasons of the open anime, with this one marked.
+    fn seasons_section(&self, ctx: &Ctx, title: &Title) -> Option<View> {
+        if title.kind != "Anime" {
+            return None;
+        }
+        let (_, seasons) = self.seasons.get(&title.id)?;
+        if seasons.len() < 2 {
+            return None;
+        }
+        let width = self.content_width();
+        // Two rows of a long series before all of it is asked for, or the
+        // season before and after in a narrow window.
+        let most = (column_count(width, 4) * 2).max(3);
+        let long = seasons.len() > most;
+        let shown = if long && !self.all_seasons {
+            // The part around the open season.
+            let open = seasons
+                .iter()
+                .position(|season| season.title.id == title.id)
+                .unwrap_or_default();
+            let start = open.saturating_sub(most / 2).min(seasons.len() - most);
+            start..start + most
+        } else {
+            0..seasons.len()
+        };
+        let cards = seasons[shown]
+            .iter()
+            .map(|season| self.season_card(ctx, season, season.title.id == title.id))
+            .collect();
+        let heading = section("Seasons");
+        let heading = if long {
+            split_row(
+                heading,
+                Button::new()
+                    .on_click(ctx.message(Message::ShowAllSeasons(!self.all_seasons)))
+                    .content(middle(if self.all_seasons {
+                        "Show fewer".to_owned()
+                    } else {
+                        format!("Show all {}", seasons.len())
+                    }))
+                    .into(),
+            )
+        } else {
+            heading
+        };
+        Some(stack(vec![heading, columns(width, 4, cards)]))
+    }
+
+    fn season_card(&self, ctx: &Ctx, season: &Season, open: bool) -> View {
+        let title = &season.title;
+        let state = self
+            .status_of(title)
+            .map(|status| list_status(status).to_owned())
+            .into_iter()
+            .chain(self.dubs.of(title).map(|dub| dub.short()))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let line = |text: String| -> View {
+            middle_dim(text)
+                .font_size(12.0)
+                .max_lines(1)
+                .text_trimming(TextTrimming::CharacterEllipsis)
+                .into()
+        };
+        let text = stack_spaced(
+            2.0,
+            vec![
+                TextBlock::new()
+                    .text(title.title.clone())
+                    .max_lines(2)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .into(),
+                line(season.facts()),
+                line(state),
+            ],
+        );
+        let content = Grid::new()
+            .height(82.0)
+            .columns([GridLength::Pixel(56.0), GridLength::STAR])
+            .column_spacing(12.0)
+            .children((
+                cell(0, poster_image(title, 56.0, 82.0)),
+                Border::new()
+                    .grid_column(1)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .content(text),
+            ));
+        if open {
+            return bare_row_card(
+                true,
+                Border::new()
+                    .margin(Thickness::uniform(9.0))
+                    .content(content),
+            );
+        }
+        Button::new()
+            .automation_name(title.title.clone())
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .on_click(ctx.message(Message::SelectMedia(title.clone())))
+            .content(padded(9.0, content))
+            .tooltip(title.title.clone())
     }
 
     /// List to add an anime to AniList or to change its status.
