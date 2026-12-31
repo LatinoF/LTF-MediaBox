@@ -72,27 +72,37 @@ pub fn target(kind: &str, id: &str, tmdb_key: &str) -> Option<Target> {
             parse_series(&value)
         }
         "Anime" => {
-            let value = json(
-                client
-                    .post("https://graphql.anilist.co")
-                    .json(&serde_json::json!({
-                        "query": "query($id:Int){Media(id:$id,type:ANIME){idMal episodes startDate{year} title{romaji english}}}",
-                        "variables": {"id": id.parse::<u64>().ok()?},
-                    })),
-            )?;
-            let media = &value["data"]["Media"];
-            let episodes = media["episodes"].as_u64().map(|count| count as u32);
-            // Recent anime often have no link from MyAnimeList on Kitsu yet.
-            let kitsu = media["idMal"]
-                .as_u64()
-                .and_then(|mal| kitsu_id(&client, mal))
-                .or_else(|| {
-                    let year = media["startDate"]["year"].as_u64()?;
-                    ["romaji", "english"].iter().find_map(|kind| {
-                        kitsu_by_name(&client, media["title"][kind].as_str()?, year)
-                    })
-                })?;
-            Some(Target::Anime { kitsu, episodes })
+            let anilist = id.parse::<u64>().ok()?;
+            let from_anilist = || {
+                let value = json(
+                    client
+                        .post("https://graphql.anilist.co")
+                        .json(&serde_json::json!({
+                            "query": "query($id:Int){Media(id:$id,type:ANIME){idMal episodes startDate{year} title{romaji english}}}",
+                            "variables": {"id": anilist},
+                        })),
+                )?;
+                let media = &value["data"]["Media"];
+                let episodes = media["episodes"].as_u64().map(|count| count as u32);
+                // Recent anime often have no link from MyAnimeList on Kitsu yet.
+                let kitsu = media["idMal"]
+                    .as_u64()
+                    .and_then(|mal| kitsu_id(&client, mal))
+                    .or_else(|| {
+                        let year = media["startDate"]["year"].as_u64()?;
+                        ["romaji", "english"].iter().find_map(|kind| {
+                            kitsu_by_name(&client, media["title"][kind].as_str()?, year)
+                        })
+                    })?;
+                Some(Target::Anime { kitsu, episodes })
+            };
+            from_anilist().or_else(|| {
+                let entry = kitsu_entry(anilist)?;
+                Some(Target::Anime {
+                    kitsu: entry.id,
+                    episodes: entry.episodes,
+                })
+            })
         }
         _ => None,
     }
@@ -148,6 +158,70 @@ fn kitsu_id(client: &reqwest::blocking::Client, mal: u64) -> Option<String> {
     id.bytes().all(|b| b.is_ascii_digit()).then_some(())?;
     KITSU.lock().ok()?.insert(mal, id.clone());
     Some(id)
+}
+
+/// What Kitsu knows about an anime of AniList.
+pub struct KitsuEntry {
+    pub id: String,
+    pub names: Vec<String>,
+    pub episodes: Option<u32>,
+}
+
+/// The Kitsu entry linked to an AniList anime, for when AniList is busy.
+pub fn kitsu_entry(anilist: u64) -> Option<KitsuEntry> {
+    let value: Value = crate::catalog::http()
+        .ok()?
+        .get("https://kitsu.app/api/edge/mappings")
+        .query(&[
+            ("filter[externalSite]", "anilist/anime"),
+            ("filter[externalId]", &anilist.to_string()),
+            ("include", "item"),
+        ])
+        .send()
+        .and_then(|response| response.error_for_status())
+        .ok()?
+        .json()
+        .ok()?;
+    parse_kitsu_entry(&value)
+}
+
+pub fn parse_kitsu_entry(value: &Value) -> Option<KitsuEntry> {
+    let anime = value["included"]
+        .as_array()?
+        .iter()
+        .find(|item| item["type"] == "anime")?;
+    let id = anime["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))?;
+    let attributes = &anime["attributes"];
+    let titles = &attributes["titles"];
+    let mut names: Vec<String> = Vec::new();
+    for name in [
+        &titles["en_jp"],
+        &titles["en"],
+        &titles["en_us"],
+        &attributes["canonicalTitle"],
+    ]
+    .into_iter()
+    .chain(
+        attributes["abbreviatedTitles"]
+            .as_array()
+            .into_iter()
+            .flatten(),
+    )
+    .filter_map(Value::as_str)
+    {
+        if name.is_ascii() && !name.trim().is_empty() && !names.iter().any(|n| n == name) {
+            names.push(name.to_owned());
+        }
+    }
+    Some(KitsuEntry {
+        id: id.to_owned(),
+        names,
+        episodes: attributes["episodeCount"]
+            .as_u64()
+            .map(|count| count as u32),
+    })
 }
 
 /// Kitsu's id of the anime with this name that started in this year.

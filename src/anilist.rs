@@ -1,5 +1,7 @@
 use crate::catalog::{Title, http, parse_anime};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 pub fn library_query_for_username(username: &str) -> Result<Value, String> {
     let username = username.trim();
@@ -160,11 +162,34 @@ pub fn parse_library(value: &Value) -> Result<Vec<Title>, String> {
 }
 
 /// Other names of an anime: the romaji title and the Latin-script synonyms,
-/// which release groups often use instead of the English title.
+/// which release groups often use instead of the English title. AniList
+/// refuses requests when it gets many, so Kitsu answers in its place, and
+/// the names are kept for the rest of the session.
 pub fn other_titles(id: &str) -> Vec<String> {
+    static KNOWN: LazyLock<Mutex<HashMap<u64, Vec<String>>>> = LazyLock::new(Default::default);
     let Ok(id) = id.parse::<u64>() else {
         return Vec::new();
     };
+    if let Some(names) = KNOWN.lock().ok().and_then(|known| known.get(&id).cloned()) {
+        return names;
+    }
+    let mut names = anilist_titles(id);
+    if names.is_empty() {
+        names = crate::stremio::kitsu_entry(id).map_or_else(Vec::new, |entry| entry.names);
+    }
+    if names.is_empty() {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        names = anilist_titles(id);
+    }
+    if !names.is_empty()
+        && let Ok(mut known) = KNOWN.lock()
+    {
+        known.insert(id, names.clone());
+    }
+    names
+}
+
+fn anilist_titles(id: u64) -> Vec<String> {
     let body = json!({"query":"query($id:Int){Media(id:$id,type:ANIME){title{romaji english} synonyms}}","variables":{"id":id}});
     let Ok(value) = http().and_then(|client| {
         client

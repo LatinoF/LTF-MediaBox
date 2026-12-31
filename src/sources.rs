@@ -252,6 +252,37 @@ fn field(item: &str, name: &str) -> String {
     unescape(value.trim())
 }
 
+/// Search page of Nyaa, which unlike its feed goes past the first results.
+pub fn parse_nyaa_page(html: &str, base: &str) -> Vec<Torrent> {
+    html.split("<tr class=")
+        .skip(1)
+        .filter_map(|row| {
+            let hash = hash_after(row, "urn:btih:")?;
+            // The link to the comments comes before the one with the name.
+            let link = row
+                .split("<a href=\"/view/")
+                .skip(1)
+                .find(|link| !between(link, "", "\"").is_some_and(|id| id.contains('#')))?;
+            let id = between(link, "", "\"")?;
+            let name = unescape(between(link, "title=\"", "\"")?);
+            let size = row
+                .split("<td class=\"text-center\">")
+                .skip(1)
+                .filter_map(|cell| cell.split("</td>").next())
+                .map(|cell| parse_size(&text_of(cell)))
+                .find(|size| *size > 0)
+                .unwrap_or(0);
+            torrent(
+                &hash,
+                &name,
+                size,
+                "Nyaa",
+                Some(format!("{base}/view/{id}")),
+            )
+        })
+        .collect()
+}
+
 /// Search feed of TorrentDownloads.
 pub fn parse_torrentdownloads(xml: &str, base: &str) -> Vec<Torrent> {
     xml.split("<item>")

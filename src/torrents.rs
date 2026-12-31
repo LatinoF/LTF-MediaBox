@@ -1256,21 +1256,46 @@ pub fn anime_queries(query: &str, names: &[String]) -> Vec<String> {
     queries
 }
 
-/// Run `search` for every query; the first answer decides whether the
-/// source failed, later ones only add results.
+/// Pages of a source read for one name, after the first answer.
+const MORE_PAGES: usize = 5;
+
+/// Run `search` for every query at the same time. The source failed only
+/// when all of its queries did; otherwise the answers that arrived are kept.
 fn search_each(
     queries: &[String],
-    mut search: impl FnMut(&str) -> Result<Vec<Torrent>, String>,
+    search: impl Fn(&str) -> Result<Vec<Torrent>, String> + Sync,
 ) -> Result<Vec<Torrent>, String> {
+    let search = &search;
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let running: Vec<_> = queries
+            .iter()
+            .map(|query| scope.spawn(move || search(query)))
+            .collect();
+        running
+            .into_iter()
+            .map(|answer| {
+                answer
+                    .join()
+                    .unwrap_or_else(|_| Err("The search failed".into()))
+            })
+            .collect()
+    });
     let mut results = Vec::new();
-    for (index, query) in queries.iter().enumerate() {
-        match search(query) {
-            Ok(found) => results.extend(found),
-            Err(error) if index == 0 => return Err(error),
-            Err(_) => {}
+    let mut failed = None;
+    let mut answered = false;
+    for answer in answers {
+        match answer {
+            Ok(found) => {
+                answered = true;
+                results.extend(found);
+            }
+            Err(error) => failed = failed.or(Some(error)),
         }
     }
-    Ok(results)
+    match failed {
+        Some(error) if !answered => Err(error),
+        _ => Ok(results),
+    }
 }
 
 /// Search every enabled provider for a title. `imdb_id` is resolved only for
@@ -1318,12 +1343,28 @@ pub fn search_title_with_progress(
             }
             let base = settings.provider_base("animetosho")?;
             let mut results = search_each(&anime_queries(), |query| {
-                let request = client.get(format!("{base}/json")).query(&[
-                    ("only_tor", "1"),
-                    ("limit", "100"),
-                    ("q", query),
-                ]);
-                fetch_json("AnimeTosho", request).and_then(|v| parse_animetosho(&v))
+                const PAGE: usize = 100;
+                let page = |number: usize| {
+                    let request = client.get(format!("{base}/json")).query(&[
+                        ("only_tor", "1"),
+                        ("limit", &PAGE.to_string()),
+                        ("q", query),
+                        ("page", &number.to_string()),
+                    ]);
+                    fetch_json("AnimeTosho", request)
+                };
+                let first = page(1)?;
+                let mut full = first.as_array().is_some_and(|items| items.len() >= PAGE);
+                let mut found = parse_animetosho(&first)?;
+                for number in 2..=MORE_PAGES {
+                    if !full || kind != "Anime" {
+                        break;
+                    }
+                    let Ok(next) = page(number) else { break };
+                    full = next.as_array().is_some_and(|items| items.len() >= PAGE);
+                    found.extend(parse_animetosho(&next).unwrap_or_default());
+                }
+                Ok(found)
             })?;
             // It also finds words in the names of single files, so other
             // titles would show unrelated anime.
@@ -1377,13 +1418,39 @@ pub fn search_title_with_progress(
             }
             let base = settings.provider_base("nyaa")?;
             let mut results = search_each(&anime_queries(), |query| {
+                const PAGE: usize = 75;
                 let request = client.get(format!("{base}/")).query(&[
                     ("page", "rss"),
                     ("q", query),
                     ("c", if kind == "Game" { "6_2" } else { "0_0" }),
                     ("f", "0"),
                 ]);
-                fetch("Nyaa", request).and_then(|v| parse_nyaa(&v))
+                let mut found = fetch("Nyaa", request).and_then(|v| parse_nyaa(&v))?;
+                if kind != "Anime" || found.len() < PAGE {
+                    return Ok(found);
+                }
+                // The feed ends at the newest results; the pages have the
+                // others, the most shared first.
+                for number in 1..=MORE_PAGES {
+                    let request = client.get(format!("{base}/")).query(&[
+                        ("q", query),
+                        ("c", "0_0"),
+                        ("f", "0"),
+                        ("s", "seeders"),
+                        ("o", "desc"),
+                        ("p", &number.to_string()),
+                    ]);
+                    let Ok(html) = fetch("Nyaa", request) else {
+                        break;
+                    };
+                    let page = crate::sources::parse_nyaa_page(&html, &base);
+                    let full = page.len() >= PAGE;
+                    found.extend(page);
+                    if !full {
+                        break;
+                    }
+                }
+                Ok(found)
             })?;
             if kind == "Anime" {
                 keep_anime(&mut results);
@@ -1498,4 +1565,23 @@ pub fn search_title_with_progress(
         merge_outcomes(outcomes)
     });
     Ok(batch)
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::search_each;
+
+    #[test]
+    fn a_failed_name_keeps_the_results_of_the_others() {
+        let queries = ["one".to_owned(), "two".to_owned()];
+        let some = search_each(&queries, |query| {
+            if query == "one" {
+                Err("down".into())
+            } else {
+                super::parse_nyaa("<rss/>")
+            }
+        });
+        assert!(some.is_ok());
+        assert!(search_each(&queries, |_| Err("down".into())).is_err());
+    }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.33.1 - 2026-12-31
+- **Type:** patch
+- **Description:** Fixed missing torrents in anime searches, such as releases listed only under the Japanese name.
+- **Notes:** All the names of an anime are searched even when AniList does not answer, and many more results of Nyaa and AnimeTosho are loaded instead of only the first ones.
+
 ## v1.33.0 - 2026-12-30
 - **Type:** minor
 - **Description:** The page of an anime shows its other seasons, movies and specials, with their year, episodes, English dub and status in your list.

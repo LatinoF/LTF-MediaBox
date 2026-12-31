@@ -845,3 +845,40 @@ fn the_name_that_tells_most_is_shown_whichever_source_answers_first() {
         assert!(dual.matches(&merged.results[0].all_names()));
     }
 }
+
+#[test]
+fn nyaa_pages_are_read() {
+    let html = r##"<tbody><tr class="default"><td><a href="/?c=1_2" title="Anime - English-translated"></a></td>
+<td colspan="2"><a href="/view/1729241#comments" class="comments" title="3 comments">3</a>
+<a href="/view/1729241" title="[SubsPlease] Jitsu wa Ore, Saikyou deshita (01-12) (1080p) [Unofficial Batch] &amp; more">x</a></td>
+<td class="text-center"><a href="/download/1729241.torrent"></a><a href="magnet:?xt=urn:btih:4f1d9071daaf3dc8adc7bfe92349a2ba2c28ace7&amp;dn=x"></a></td>
+<td class="text-center">1.5 GiB</td><td class="text-center" data-timestamp="1">2023-10-16</td><td class="text-center">9</td></tr></tbody>"##;
+    let found = ltf_mediabox::sources::parse_nyaa_page(html, "https://nyaa.si");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].name,
+        "[SubsPlease] Jitsu wa Ore, Saikyou deshita (01-12) (1080p) [Unofficial Batch] & more"
+    );
+    assert_eq!(found[0].size, 1_610_612_736);
+    assert_eq!(
+        found[0].detail_url.as_deref(),
+        Some("https://nyaa.si/view/1729241")
+    );
+}
+
+#[test]
+fn kitsu_gives_the_names_when_anilist_is_busy() {
+    let value = serde_json::json!({"included":[{"id":"46456","type":"anime","attributes":{
+        "titles":{"en":"Am I Actually the Strongest?","en_jp":"Jitsu wa Ore, Saikyou Deshita?","ja_jp":"実は俺、最強でした？"},
+        "canonicalTitle":"Jitsu wa Ore, Saikyou Deshita?","abbreviatedTitles":[],"episodeCount":12}}]});
+    let entry = ltf_mediabox::stremio::parse_kitsu_entry(&value).unwrap();
+    assert_eq!(entry.id, "46456");
+    assert_eq!(entry.episodes, Some(12));
+    assert_eq!(
+        entry.names,
+        [
+            "Jitsu wa Ore, Saikyou Deshita?",
+            "Am I Actually the Strongest?"
+        ]
+    );
+}
